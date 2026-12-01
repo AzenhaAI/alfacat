@@ -1,0 +1,354 @@
+---
+import BaseLayout from '../../layouts/BaseLayout.astro';
+import universe from '../../data/universe.json';
+import newsData from '../../data/news.json';
+import filingsData from '../../data/filings.json';
+import earningsData from '../../data/earnings.json';
+import { CLASS_LABEL, fmtPrice, fmtPct, fmtCap, fmtCompact, dir } from '../../lib/format';
+import { CCY_SYM, ccyPrefix } from '../../lib/ccy';
+import { tickerSlug } from '../../lib/slug';
+import { yahooId } from '../../../scripts/yahoo.mjs';
+import bulldozer from '../../data/bulldozer-economy.json';
+import { countryOf, bulldozerProfile } from '../../lib/country';
+
+export function getStaticPaths() {
+  return universe.map((u) => ({ params: { symbol: tickerSlug(u.symbol) } }));
+}
+
+const { symbol: slug } = Astro.params;
+const base = import.meta.env.BASE_URL.replace(/\/$/, '');
+const u = universe.find((x) => tickerSlug(x.symbol) === slug)!;
+const symbol = u.symbol;
+
+const priceFiles = import.meta.glob('../../data/prices/*.json', { eager: true });
+const mod: any = priceFiles[`../../data/prices/${symbol}.json`];
+const ohlc: number[][] = mod?.default?.ohlc ?? mod?.ohlc ?? [];
+
+// Previous-session summary — the EOD stand-in for an order book (top/bottom/average).
+// Prefer the pipeline's `session` (has VWAP/turnover for MOEX); fall back to the
+// last OHLC bar so the block still renders before the next data refresh.
+const rawSession: any = mod?.default?.session ?? mod?.session ?? null;
+const lb = ohlc.length ? ohlc[ohlc.length - 1] : null;
+const sess = lb
+  ? {
+      date: rawSession?.date ?? new Date(lb[0]).toISOString().slice(0, 10),
+      o: rawSession?.o ?? lb[1], h: rawSession?.h ?? lb[2], l: rawSession?.l ?? lb[3],
+      c: rawSession?.c ?? lb[4], vol: rawSession?.vol ?? lb[5],
+      turnover: rawSession?.turnover ?? null, vwap: rawSession?.vwap ?? null,
+    }
+  : null;
+const fmtSessDate = (s: string) => { const t = new Date(s); return isNaN(+t) ? s : t.toLocaleDateString('en-US', { year: 'numeric', month: 'short', day: 'numeric' }); };
+const ccySym: string = ccyPrefix(u.ccy);
+
+// The economy behind the instrument, from BullDozer (the sister statistics
+// site): four headline figures with their periods, and links to the country
+// profile and the weekly table.
+const iso = countryOf(symbol, u.class);
+const eco: any = iso ? (bulldozer as any).rows.find((r: any) => r.iso === iso) : null;
+const ecoFacts = eco ? [
+  eco.gdp && { k: 'GDP, % on year', v: eco.gdp.value, p: eco.gdp.period },
+  eco.cpi && { k: 'Inflation, %', v: eco.cpi.value, p: eco.cpi.period },
+  eco.unemployment && { k: 'Unemployment, %', v: eco.unemployment.value, p: eco.unemployment.period },
+  eco.yield10y && { k: '10-yr yield, %', v: eco.yield10y.value, p: eco.yield10y.period },
+].filter(Boolean) as { k: string; v: number; p: string }[] : [];
+const ecoProfile = iso ? bulldozerProfile(iso) : null;
+
+const d = dir(u.chgYTD);
+const isSample = !!(u as any).sample;
+
+const headlines: { t: string; l: string; d: string; s: string }[] = (newsData as any)[symbol!] ?? [];
+const filings: { form: string; date: string; url: string }[] = (filingsData as any)[symbol!] ?? [];
+const fmtNewsDate = (s: string) => { const t = new Date(s); return isNaN(+t) ? '' : t.toLocaleDateString('en-US', { month: 'short', day: 'numeric' }); };
+const fmtFDate = (s: string) => { const t = new Date(s); return isNaN(+t) ? s : t.toLocaleDateString('en-US', { year: 'numeric', month: 'short', day: 'numeric' }); };
+const earn: { date?: string; epsEst?: number | null; hour?: string } = (earningsData as any)[symbol!] ?? {};
+
+// TradingView names a listing EXCHANGE-CODE, not by Yahoo's suffix: ADS.DE is
+// XETR-ADS, 0005.HK is HKEX-5. Checked against tradingview.com for every
+// suffix in the book (Oct 2026). Unknown venues, indices and futures get no
+// link rather than a 404.
+const TV_EXCH: Record<string, string> = {
+  T: 'TSE', KS: 'KRX', L: 'LSE', HK: 'HKEX', TO: 'TSX', AX: 'ASX', NS: 'NSE', DE: 'XETR', MI: 'MIL',
+  PA: 'EURONEXT', AS: 'EURONEXT', BR: 'EURONEXT', MC: 'BME', SI: 'SGX', ST: 'OMXSTO', SW: 'SIX',
+};
+function tradingViewId(sym: string, cls: string): string | null {
+  if (cls === 'fx' || sym === 'XAUUSD' || sym === 'XAGUSD') return sym;
+  const i = sym.lastIndexOf('.');
+  if (i < 0) return null;
+  const venue = TV_EXCH[sym.slice(i + 1)];
+  if (!venue) return null;
+  let code = sym.slice(0, i);
+  if (venue === 'HKEX') code = code.replace(/^0+(?=\d)/, '');
+  code = venue === 'OMXSTO' ? code.replace(/-/g, '_') : code.replace(/-/g, '.');
+  // London pads one- and two-letter codes with a dot: BA.L is LSE-BA.
+  if (venue === 'LSE' && code.length <= 2) code += '.';
+  return `${venue}-${code}`;
+}
+
+// Research & reports: official filings + well-known research houses per class.
+// External links only (attribution model) — we never re-host their content.
+const ysym = yahooId(u);
+const lo = symbol!.toLowerCase();
+const research: { label: string; url: string; note: string }[] = [];
+if (u.class === 'us-stock') {
+  research.push(
+    { label: 'SEC EDGAR', url: `https://www.sec.gov/cgi-bin/browse-edgar?action=getcompany&ticker=${symbol}&type=&dateb=&owner=include&count=40`, note: 'Official filings (10-K/Q, 8-K)' },
+    { label: 'Yahoo Finance — Analysis', url: `https://finance.yahoo.com/quote/${ysym}/analysis`, note: 'Analyst estimates & price targets' },
+    { label: 'TipRanks', url: `https://www.tipranks.com/stocks/${lo}/forecast`, note: 'Analyst consensus & forecasts' },
+    { label: 'Zacks', url: `https://www.zacks.com/stock/quote/${symbol}`, note: 'Research & rank' },
+    { label: 'Finviz', url: `https://finviz.com/quote.ashx?t=${symbol}`, note: 'Snapshot, news, insider trades' },
+    { label: 'StockAnalysis', url: `https://stockanalysis.com/stocks/${lo}/`, note: 'Financial statements, ratios' },
+  );
+} else if (u.class === 'etf') {
+  research.push(
+    { label: 'StockAnalysis — ETF', url: `https://stockanalysis.com/etf/${lo}/`, note: 'Holdings, performance, dividends' },
+    { label: 'ETF.com', url: `https://www.etf.com/${symbol}`, note: 'Fund profile & flows' },
+    { label: 'Yahoo Finance', url: `https://finance.yahoo.com/quote/${ysym}`, note: 'Quote & holdings' },
+  );
+} else if (u.class === 'moex') {
+  research.push(
+    { label: 'MOEX — Issuer page', url: `https://www.moex.com/en/issue.aspx?code=${symbol}`, note: 'Official listing & disclosures' },
+    { label: 'SmartLab', url: `https://smart-lab.ru/q/${symbol}/`, note: 'Fundamentals & reports (RU)' },
+    { label: 'Dohod — Dividends', url: `https://www.dohod.ru/ik/analytics/dividend/${lo}`, note: 'Dividend history & forecasts (RU)' },
+  );
+} else if (u.class === 'crypto') {
+  research.push(
+    { label: 'CoinGecko', url: `https://www.coingecko.com/en/search?query=${symbol}`, note: 'Market data & fundamentals' },
+    { label: 'Yahoo Finance', url: `https://finance.yahoo.com/quote/${ysym}`, note: 'Quote & news' },
+    { label: 'TradingView', url: `https://www.tradingview.com/symbols/${symbol}USD/`, note: 'Charts & community analysis' },
+  );
+} else {
+  const tv = tradingViewId(symbol!, u.class);
+  if (tv) research.push({ label: 'TradingView', url: `https://www.tradingview.com/symbols/${tv}/`, note: 'Charts & analysis' });
+  research.push({ label: 'Yahoo Finance', url: `https://finance.yahoo.com/quote/${ysym}`, note: 'Quote & news' });
+}
+
+const uu = u as any;
+// Same sector, same class: the five largest other names, as plain links for
+// readers and crawlers, plus a ready-made comparison of the top two.
+const peers = u.sector
+  ? (universe as any[])
+      .filter((x) => x.symbol !== u.symbol && x.class === u.class && x.sector === u.sector && !x.retired)
+      .sort((a, b) => (b.mcap ?? 0) - (a.mcap ?? 0))
+      .slice(0, 5)
+  : [];
+const compareHref = peers.length
+  ? `${base}/compare/?symbols=${[u.symbol, ...peers.slice(0, 2).map((x) => x.symbol)].map(encodeURIComponent).join(',')}`
+  : '';
+
+const metrics = [
+  { k: '1D', v: fmtPct(u.chg1d), c: dir(u.chg1d) },
+  { k: 'YTD', v: fmtPct(u.chgYTD), c: dir(u.chgYTD) },
+  { k: 'P/E', v: u.pe ?? '—', c: '' },
+  { k: 'P/B', v: uu.pb ?? '—', c: '' },
+  { k: 'ROE', v: uu.roe != null ? uu.roe + '%' : '—', c: '' },
+  { k: 'Div yield', v: u.div ? u.div.toFixed(1) + '%' : '—', c: '' },
+  { k: 'Beta', v: uu.beta ?? '—', c: '' },
+  { k: 'Market cap', v: fmtCap(u.mcap), c: '' },
+  { k: 'RSI (14)', v: u.rsi, c: u.rsi >= 70 ? 'down' : u.rsi <= 30 ? 'up' : '' },
+  { k: 'Next earnings', v: earn.date ? fmtFDate(earn.date) : '—', c: '' },
+];
+// One line per page, inside the ~155 characters search results show: what
+// the page is, for whom it is about, and that it is end-of-day data.
+const kind = [CLASS_LABEL[u.class], u.sector].filter(Boolean).join(', ');
+const metaDesc = `${u.name} (${u.symbol}) — ${kind}. End-of-day price, one-year chart, P/E, RSI, beta and 52-week range on AlfaCat.`;
+---
+<BaseLayout active="home" title={`${u.symbol} — ${u.name}`} description={metaDesc} ogImage={`https://azenha.ai/alfacat/og/${slug}.png`}>
+  <div class="container">
+    <main>
+      <p class="dim" style="font-size:13px"><a href={`${base}/markets/`}>Markets</a> · <a href={`${base}/screener/?class=${u.class}`}>{CLASS_LABEL[u.class]}</a> · {u.exch}</p>
+      <div class="sec-head" style="align-items:flex-end">
+        <div>
+          <h1 style="margin:0;font-size:30px">{u.symbol} <span class="dim" style="font-size:18px;font-weight:500">{u.name}</span></h1>
+          <div class="big-move" style="margin-top:6px">{fmtPrice(u.price, u.ccy)} <span class={`${d}`} style="font-size:16px">{fmtPct(u.chg1d)}</span></div>
+          {(u as any).retired && <p class="dim" style="margin:6px 0 0;font-size:13px">No longer updated: the source has had no new close since {(u as any).asof} — usually a delisting or a takeover. The history below is kept.</p>}
+        </div>
+        <div style="display:flex;flex-direction:column;gap:8px;align-items:flex-end">
+          <span class="pill">{[CLASS_LABEL[u.class], u.sector].filter(Boolean).join(' · ')}</span>
+          <button class="wl-add" id="wl-btn" type="button">☆ Add to watchlist</button>
+        </div>
+      </div>
+
+      <div class="chart-tools">
+        <div class="period-btns" id="periods">
+          <button type="button" data-p="1M">1M</button>
+          <button type="button" data-p="3M">3M</button>
+          <button type="button" data-p="6M">6M</button>
+          <button type="button" data-p="YTD">YTD</button>
+          <button type="button" data-p="1Y" class="on">1Y</button>
+        </div>
+        <div class="chip-row" id="inds">
+          <button type="button" class="chip" data-ind="bb">Bollinger</button>
+          <button type="button" class="chip" data-ind="rsi">RSI</button>
+          <button type="button" class="chip" data-ind="macd">MACD</button>
+        </div>
+        <label class="switch" style="margin-left:auto"><input type="checkbox" id="logtog" /><span class="track"></span>Log</label>
+      </div>
+      <div class="chart-box" style="margin:0 0 6px;position:relative">
+        <div class="skel chart-skel" data-skel-for="#svgP"></div>
+        <div class="chart-wrap" id="cw">
+          <svg class="chart-price" id="svgP" preserveAspectRatio="none" viewBox="0 0 1000 300">
+            <defs><linearGradient id="fill" x1="0" x2="0" y1="0" y2="1">
+              <stop offset="0%" id="fillTop" /><stop offset="100%" id="fillBot" />
+            </linearGradient></defs>
+            <path id="area" fill="url(#fill)"></path>
+            <path id="bbFill" fill="var(--text-dim)" opacity="0.08"></path>
+            <path id="bbU" fill="none" stroke="var(--text-dim)" stroke-width="1" opacity="0.55"></path>
+            <path id="bbL" fill="none" stroke="var(--text-dim)" stroke-width="1" opacity="0.55"></path>
+            <path id="bbM" fill="none" stroke="var(--accent-2)" stroke-width="1" stroke-dasharray="2 2" opacity="0.7"></path>
+            <path id="line" fill="none" stroke-width="2" stroke-linejoin="round"></path>
+            <path id="ma" fill="none" stroke="var(--text-dim)" stroke-width="1.2" stroke-dasharray="4 3"></path>
+          </svg>
+          <svg class="chart-vol" id="svgV" preserveAspectRatio="none" viewBox="0 0 1000 46"></svg>
+          <div class="cross" id="cross"></div>
+          <div class="dot" id="dot"></div>
+          <div class="tip" id="tip"></div>
+          <div class="ylab" id="yhi" style="top:2px"></div>
+          <div class="ylab" id="ylo" style="top:284px"></div>
+        </div>
+      </div>
+      <div class="ind-box" id="rsiPanel" hidden>
+        <div class="ind-label">RSI (14) · 30 / 70 bands</div>
+        <svg class="chart-ind" id="svgR" preserveAspectRatio="none" viewBox="0 0 1000 70"></svg>
+      </div>
+      <div class="ind-box" id="macdPanel" hidden>
+        <div class="ind-label">MACD (12, 26, 9)</div>
+        <svg class="chart-ind" id="svgM" preserveAspectRatio="none" viewBox="0 0 1000 70"></svg>
+      </div>
+      <p class="dim" style="font-size:12px">Solid = close · dashed = 50-day MA · bars = volume. Toggle Bollinger / RSI / MACD. Point at or drag across the chart to read a day. EOD data.{isSample ? ' Sample data.' : ''}</p>
+
+      <section style="margin-top:24px">
+        <div class="grid cols-3 stats">
+          {metrics.map((m) => (
+            <div class="stat"><div class="k">{m.k}</div><div class={`v ${m.c}`}>{m.v}</div></div>
+          ))}
+        </div>
+      </section>
+
+      {peers.length > 0 && (
+        <section style="margin-top:28px">
+          <div class="sec-head"><h2>Same sector · {u.sector}</h2>{compareHref && <a href={compareHref}>Compare {u.symbol} with {peers.slice(0, 2).map((x) => x.symbol).join(' and ')} →</a>}</div>
+          <div class="chip-row peers">
+            {peers.map((x) => (
+              <a class="chip" href={`${base}/ticker/${tickerSlug(x.symbol)}/`}>
+                <b>{x.symbol}</b> <span class="dim">{x.name}</span> <span class={dir(x.chg1d)}>{fmtPct(x.chg1d)}</span>
+              </a>
+            ))}
+          </div>
+        </section>
+      )}
+
+      {/* Both badges; the site-wide rule (html[data-os]) leaves only the
+          phone's own store on iOS and Android, and both on a desktop. */}
+      <section class="card app-handoff" style="margin-top:28px">
+        <div>
+          <h2 style="margin:0 0 4px;font-size:18px">Follow {u.symbol} in the AlfaCat app</h2>
+          <p class="dim" style="margin:0;font-size:13px">Watchlist, price and earnings alerts, the chart offline. Free, no account, no ads.</p>
+        </div>
+        <div class="handoff-badges" id="handoff" data-symbol={u.symbol}>
+          <a class="store-badge sb-apple" href="https://apps.apple.com/app/alfacat-stocks/id6797792137" target="_blank" rel="noopener">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M16.4 12.8c0-2.1 1.7-3.1 1.8-3.2-1-1.4-2.5-1.6-3-1.6-1.3-.1-2.5.7-3.1.7-.7 0-1.7-.7-2.8-.7-1.4 0-2.7.8-3.4 2.1-1.5 2.6-.4 6.4 1.1 8.5.7 1 1.5 2.2 2.7 2.1 1.1 0 1.5-.7 2.8-.7s1.7.7 2.8.7c1.2 0 1.9-1 2.6-2.1.8-1.2 1.1-2.3 1.2-2.4 0 0-2.7-1-2.7-3.4ZM14.3 6.6c.6-.7 1-1.7.9-2.7-.9 0-1.9.6-2.5 1.3-.6.7-1 1.6-.9 2.6 1 .1 2-.5 2.5-1.2Z"/></svg>
+            <span><small>Download on the</small>App Store</span>
+          </a>
+          <a class="store-badge sb-play" href="https://play.google.com/store/apps/details?id=ai.azenha.alfacat" target="_blank" rel="noopener">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="#00d7fe" d="M4.6 2.6a1 1 0 0 0-.5.9v17a1 1 0 0 0 .5.9l9.1-9.4-9.1-9.4Z"/><path fill="#00f076" d="m14.8 10.9 2.9-3-9.9-5.6 7 8.6Z"/><path fill="#ff3a44" d="m14.8 13.1-7 8.6 9.9-5.6-2.9-3Z"/><path fill="#ffd500" d="m18.9 10.9-2.4-1.4-3 3.5 3 3.5 2.4-1.4c.9-.5.9-1.7 0-2.2Z"/></svg>
+            <span><small>Get it on</small>Google Play</span>
+          </a>
+        </div>
+      </section>
+
+      {ecoFacts.length > 0 && (
+        <section style="margin-top:28px">
+          <div class="sec-head"><h2>The economy behind it · {eco.name}</h2><a href="/bulldozer/economy/">Economy this week on BullDozer →</a></div>
+          <div class="grid cols-4 stats">
+            {ecoFacts.map((f) => (
+              <div class="stat"><div class="k">{f.k}</div><div class="v">{f.v.toLocaleString('en-US', { minimumFractionDigits: 1, maximumFractionDigits: 2 })}</div><div class="dim" style="font-size:11px">{f.p}</div></div>
+            ))}
+          </div>
+          <p class="dim" style="font-size:12px">From <a href="/bulldozer/">BullDozer</a>, our sister site for country statistics (open sources: OECD, IMF, Eurostat, ILO).{ecoProfile && <> <a href={ecoProfile}>Full {eco.name} profile →</a></>}</p>
+        </section>
+      )}
+
+      {sess && (
+        <section style="margin-top:28px">
+          <div class="sec-head"><h2>Previous session</h2><span class="dim">close of {fmtSessDate(sess.date)} · EOD, no live order book</span></div>
+          <div class="grid cols-3 stats">
+            <div class="stat"><div class="k">Open</div><div class="v">{fmtPrice(sess.o, u.ccy)}</div></div>
+            <div class="stat"><div class="k">Close</div><div class="v">{fmtPrice(sess.c, u.ccy)}</div></div>
+            {sess.vwap != null && (
+              <div class="stat"><div class="k">VWAP</div><div class={`v ${sess.c >= sess.vwap ? 'up' : 'down'}`}>{fmtPrice(sess.vwap, u.ccy)}</div></div>
+            )}
+            <div class="stat"><div class="k">Day high</div><div class="v up">{fmtPrice(sess.h, u.ccy)}</div></div>
+            <div class="stat"><div class="k">Day low</div><div class="v down">{fmtPrice(sess.l, u.ccy)}</div></div>
+            <div class="stat"><div class="k">Volume</div><div class="v">{fmtCompact(sess.vol)}</div></div>
+            {sess.turnover != null && (
+              <div class="stat"><div class="k">Turnover</div><div class="v">{ccySym}{fmtCompact(sess.turnover)}</div></div>
+            )}
+          </div>
+          {sess.vwap != null && (
+            <p class="dim" style="font-size:11px;margin-top:8px">
+              VWAP = daily turnover ÷ volume — the volume-weighted average, the closest EOD read on where trading actually clustered.
+              A true order book is live-only and needs a broker feed.
+            </p>
+          )}
+        </section>
+      )}
+
+      {headlines.length > 0 && (
+        <section style="margin-top:28px">
+          <div class="sec-head"><h2>Latest headlines</h2></div>
+          <div class="news-list">
+            {headlines.map((h) => (
+              <a class="news-item" href={h.l} target="_blank" rel="noopener nofollow">
+                <div class="news-t">{h.t}</div>
+                <div class="news-m">{h.s}{fmtNewsDate(h.d) && ` · ${fmtNewsDate(h.d)}`}</div>
+              </a>
+            ))}
+          </div>
+          <p class="dim" style="font-size:11px;margin-top:8px">Headlines via Yahoo Finance · links open the source · not an endorsement.</p>
+        </section>
+      )}
+
+      {filings.length > 0 && (
+        <section style="margin-top:28px">
+          <div class="sec-head"><h2>Recent SEC filings</h2></div>
+          <div class="news-list">
+            {filings.map((f) => (
+              <a class="filing-item" href={f.url} target="_blank" rel="noopener nofollow">
+                <span class="pill">{f.form}</span>
+                <span class="filing-d">{fmtFDate(f.date)}</span>
+                <span class="filing-x">View →</span>
+              </a>
+            ))}
+          </div>
+          <p class="dim" style="font-size:11px;margin-top:8px">Source: SEC EDGAR · opens the official filing.</p>
+        </section>
+      )}
+
+      <section style="margin-top:28px">
+        <div class="sec-head"><h2>Research &amp; reports</h2></div>
+        <div class="grid cols-3">
+          {research.map((r) => (
+            <a class="card link" href={r.url} target="_blank" rel="noopener nofollow">
+              <h3 style="font-size:15px">{r.label} ↗</h3>
+              <div class="meta">{r.note}</div>
+            </a>
+          ))}
+        </div>
+        <p class="dim" style="font-size:11px;margin-top:8px">External resources — availability and opinions are theirs, not ours.</p>
+      </section>
+
+      <p class="notice" style="margin-top:24px">This is reference data for your own analysis — <b>not a recommendation</b> to buy or sell {u.symbol}. Try it in the <a href={`${base}/lab/`}>Lab</a> to size a position and see the risk.</p>
+    </main>
+  </div>
+
+  <script define:vars={{ symbol, ccy: u.ccy, base, CCY_SYM }}>
+    window.AC_TICKER = { symbol, ccy, base, CCY_SYM };
+    // Remembered for the Recent chips on Markets and in the search dialog.
+    try {
+      const r = (JSON.parse(localStorage.getItem('ac-recent')) || []).filter((s) => s !== symbol);
+      r.unshift(symbol);
+      localStorage.setItem('ac-recent', JSON.stringify(r.slice(0, 8)));
+    } catch (e) {}
+  </script>
+  <script src={`${base}/ticker-chart.js`} defer></script>
+</BaseLayout>

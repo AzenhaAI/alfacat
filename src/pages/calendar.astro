@@ -1,0 +1,65 @@
+---
+import BaseLayout from '../layouts/BaseLayout.astro';
+import universe from '../data/universe.json';
+import earningsData from '../data/earnings.json';
+import { CLASS_LABEL } from '../lib/format';
+import { tickerSlug } from '../lib/slug';
+const base = import.meta.env.BASE_URL.replace(/\/$/, '');
+
+const nameOf: Record<string, string> = Object.fromEntries(universe.map((u) => [u.symbol, u.name]));
+const today = new Date().toISOString().slice(0, 10);
+const HOUR: Record<string, string> = { bmo: 'Before open', amc: 'After close', dmh: 'During market', '': '' };
+
+const rows = Object.entries(earningsData as Record<string, any>)
+  .filter(([k, v]) => k !== '_fetchedAt' && v?.date)
+  .map(([symbol, v]) => ({ symbol, name: nameOf[symbol] ?? symbol, date: v.date as string, epsEst: v.epsEst, hour: v.hour as string }))
+  .filter((r) => r.date >= today)
+  .sort((a, b) => a.date.localeCompare(b.date));
+
+// Dates are calendar days, not instants: read and print them in UTC so no
+// timezone moves a report to the day before.
+const fmtDate = (s: string) => new Date(s + 'T00:00:00Z').toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric', timeZone: 'UTC' });
+const daysUntil = (s: string) => Math.round((Date.parse(s) - Date.parse(today)) / 86400000);
+const inLabel = (n: number) => (n <= 0 ? 'today' : n === 1 ? 'tomorrow' : `in ${n} days`);
+
+// One block per day, as a phone reads a calendar: the date once, then who
+// reports. A five-column table hid the symbol off a 375px screen.
+const days: { date: string; rows: typeof rows }[] = [];
+for (const r of rows) {
+  const last = days[days.length - 1];
+  if (last && last.date === r.date) last.rows.push(r);
+  else days.push({ date: r.date, rows: [r] });
+}
+---
+<BaseLayout active="calendar" title="Earnings calendar" description="Upcoming earnings dates for the US stocks AlfaCat follows, soonest first, with consensus EPS estimates and whether they report before or after the market.">
+  <div class="container">
+    <main>
+      <div class="sec-head"><h1>Earnings calendar</h1><span class="dim">{rows.length} upcoming</span></div>
+      <p class="dim" style="margin-top:-8px">Next scheduled earnings for tracked US stocks, soonest first. Dates and EPS estimates via Finnhub.</p>
+
+      {rows.length === 0 ? (
+        <p class="wl-empty" style="margin-top:16px">No upcoming earnings on file yet — the next data refresh will populate this.</p>
+      ) : (
+        <div class="cal" style="margin-top:16px">
+          {days.map((d) => (
+            <section class="cal-day">
+              <h3 class="cal-date">{fmtDate(d.date)} <span class="dim">· {inLabel(daysUntil(d.date))} · {d.rows.length} {d.rows.length === 1 ? 'report' : 'reports'}</span></h3>
+              <div class="cal-list">
+                {d.rows.map((r) => (
+                  <a class="cal-row" href={`${base}/ticker/${tickerSlug(r.symbol)}/`}>
+                    <span class="cal-who"><span class="sym">{r.symbol}</span><span class="nm">{r.name}</span></span>
+                    <span class="cal-meta">
+                      {HOUR[r.hour] && <span class="dim">{HOUR[r.hour]}</span>}
+                      {r.epsEst != null && <span class="num">EPS est. ${r.epsEst}</span>}
+                    </span>
+                  </a>
+                ))}
+              </div>
+            </section>
+          ))}
+        </div>
+      )}
+      <p class="dim" style="font-size:11px;margin-top:10px">Estimates are consensus and can change. Source: Finnhub · not advice.</p>
+    </main>
+  </div>
+</BaseLayout>

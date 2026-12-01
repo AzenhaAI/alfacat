@@ -1,0 +1,569 @@
+---
+import '../styles/global.css';
+import meta from '../data/meta.json';
+interface Props { title?: string; description?: string; active?: string; ogImage?: string; hideBadges?: boolean; appStoreUrl?: string; }
+const { title, description, active, ogImage: ogImageProp, hideBadges, appStoreUrl } = Astro.props;
+// A page may point the App Store badge at a custom product page (?ppid=…).
+const appStoreHref = appStoreUrl ?? 'https://apps.apple.com/app/alfacat-stocks/id6797792137';
+const base = import.meta.env.BASE_URL.replace(/\/$/, '');
+// `bar` marks the six places the phone's bottom bar carries — the same six,
+// in the same order, as the app's own bar, so someone who uses both never
+// has to look for anything. On a phone the top row keeps only what the bar
+// does not carry — Compare, Lab and the earnings calendar — and desktop keeps
+// the whole row, as it has no bar. Icons are Material Design (Apache 2.0).
+const nav = [
+  { id: 'news', label: 'News', short: 'News', href: `${base}/`, bar: 4,
+    icon: 'M19 5v14H5V5h14m0-2H5c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2zm-5 14H7v-2h7v2zm3-4H7v-2h10v2zm0-4H7V7h10v2z' },
+  { id: 'home', label: 'Markets', short: 'Mkts', href: `${base}/markets/`, bar: 0,
+    icon: 'M3.5 18.49l6-6.01 4 4L22 6.92l-1.41-1.41-7.09 7.97-4-4L2 16.99l1.5 1.5z' },
+  { id: 'ask', label: 'Ask AI', short: 'Ask AI', href: `${base}/ask/`, bar: 1,
+    icon: 'M19 9l1.25-2.75L23 5l-2.75-1.25L19 1l-1.25 2.75L15 5l2.75 1.25L19 9zm-7.5.5L9 4 6.5 9.5 1 12l5.5 2.5L9 20l2.5-5.5L17 12l-5.5-2.5zM19 15l-1.25 2.75L15 19l2.75 1.25L19 23l1.25-2.75L23 19l-2.75-1.25L19 15z' },
+  { id: 'screener', label: 'Screener', short: 'Screen', href: `${base}/screener/`, bar: 2,
+    icon: 'M7 6h10l-5.01 6.3L7 6zm-2.75-.39C6.27 8.2 10 13 10 13v6c0 .55.45 1 1 1h2c.55 0 1-.45 1-1v-6s3.72-4.8 5.74-7.39A.998.998 0 0 0 18.95 4H5.04c-.83 0-1.3.95-.79 1.61z' },
+  { id: 'compare', label: 'Compare', short: 'Compare', href: `${base}/compare/` },
+  { id: 'portfolio', label: 'Portfolio', short: 'Folio', href: `${base}/portfolio/`, bar: 3,
+    icon: 'M21 7.28V5c0-1.1-.9-2-2-2H5c-1.11 0-2 .9-2 2v14c0 1.1.89 2 2 2h14c1.1 0 2-.9 2-2v-2.28c.59-.35 1-.98 1-1.72V9c0-.74-.41-1.37-1-1.72zM20 9v6h-7V9h7zM5 19V5h14v2h-6c-1.1 0-2 .9-2 2v6c0 1.1.9 2 2 2h6v2H5z' },
+  { id: 'lab', label: 'Lab', short: 'Lab', href: `${base}/lab/` },
+  { id: 'glossary', label: 'Glossary', short: 'Terms', href: `${base}/glossary/`, bar: 5,
+    icon: 'M21 5c-1.11-.35-2.33-.5-3.5-.5-1.95 0-4.05.4-5.5 1.5-1.45-1.1-3.55-1.5-5.5-1.5S2.45 4.9 1 6v14.65c0 .25.25.5.5.5.1 0 .15-.05.25-.05C3.1 20.45 5.05 20 6.5 20c1.95 0 4.05.4 5.5 1.5 1.35-.85 3.8-1.5 5.5-1.5 1.65 0 3.35.3 4.75 1.05.1.05.15.05.25.05.25 0 .5-.25.5-.5V6c-.6-.45-1.25-.75-2-1zm0 13.5c-1.1-.35-2.3-.5-3.5-.5-1.7 0-4.15.65-5.5 1.5V8c1.35-.85 3.8-1.5 5.5-1.5 1.2 0 2.4.15 3.5.5v11.5z' },
+  { id: 'calendar', label: 'Calendar', short: 'Calendar', href: `${base}/calendar/`, phoneOnly: true },
+];
+const bar = [...nav].filter((n) => n.bar !== undefined).sort((a, b) => a.bar - b.bar);
+// Material icons (Apache 2.0), the same set the app draws, so the site's chrome
+// reads as the app's rather than as emoji.
+const IC: Record<string, string> = {
+  lab: 'M13 11.33 18 18H6l5-6.67V6h2M15.96 4H8.04c-.42 0-.65.48-.39.81L9 6.5v4.17L3.2 18.4c-.49.66-.02 1.6.8 1.6h16c.82 0 1.29-.94.8-1.6L15 10.67V6.5l1.35-1.69c.26-.33.03-.81-.39-.81z',
+  compare: 'M9.01 14H2v2h7.01v3L13 15l-3.99-4v3zm5.98-1v-3H22V8h-7.01V5L11 9l3.99 4z',
+  heat: 'M3 3v8h8V3H3zm6 6H5V5h4v4zm-6 4v8h8v-8H3zm6 6H5v-4h4v4zm4-16v8h8V3h-8zm6 6h-4V5h4v4zm-6 4v8h8v-8h-8zm6 6h-4v-4h4v4z',
+  calendar: 'M17 10H7v2h10v-2zm2-7h-1V1h-2v2H8V1H6v2H5c-1.11 0-1.99.9-1.99 2L3 19c0 1.1.89 2 2 2h14c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2zm0 16H5V8h14v11zm-5-5H7v2h7v-2z',
+  search: 'M15.5 14h-.79l-.28-.27A6.47 6.47 0 0 0 16 9.5 6.5 6.5 0 1 0 9.5 16c1.61 0 3.09-.59 4.23-1.57l.27.28v.79l5 4.99L20.49 19l-4.99-5zm-6 0C7.01 14 5 11.99 5 9.5S7.01 5 9.5 5 14 7.01 14 9.5 11.99 14 9.5 14z',
+  phone: 'M15.5 1h-8C6.12 1 5 2.12 5 3.5v17C5 21.88 6.12 23 7.5 23h8c1.38 0 2.5-1.12 2.5-2.5v-17C18 2.12 16.88 1 15.5 1zm-4 21c-.83 0-1.5-.67-1.5-1.5s.67-1.5 1.5-1.5 1.5.67 1.5 1.5-.67 1.5-1.5 1.5zm4.5-4H7V4h9v14z',
+  send: 'M4.01 6.03l7.51 3.22-7.52-1 .01-2.22m7.5 8.72L4 17.97v-2.22l7.51-1M2.01 3L2 10l15 2-15 2 .01 7L23 12 2.01 3z',
+  mail: 'M20 4H4c-1.1 0-1.99.9-1.99 2L2 18c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V6c0-1.1-.9-2-2-2zm0 14H4V8l8 5 8-5v10zm-8-7L4 6h16l-8 5z',
+  help: 'M11 18h2v-2h-2v2zm1-16C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm0 18c-4.41 0-8-3.59-8-8s3.59-8 8-8 8 3.59 8 8-3.59 8-8 8zm0-14c-2.21 0-4 1.79-4 4h2c0-1.1.9-2 2-2s2 .9 2 2c0 2-3 1.75-3 5h2c0-2.25 3-2.5 3-5 0-2.21-1.79-4-4-4z',
+  privacy: 'M12 3.19l7 3.11V11c0 4.52-2.98 8.69-7 9.93-4.02-1.24-7-5.41-7-9.93V6.3l7-3.11M12 1 3 5v6c0 5.55 3.84 10.74 9 12 5.16-1.26 9-6.45 9-12V5l-9-4zm-1 6h2v2h-2V7zm0 4h2v6h-2v-6z',
+  studio: 'M11.5 9.5 9 4 6.5 9.5 1 12l5.5 2.5L9 20l2.5-5.5L17 12l-5.5-2.5zm-1.51 3.49L9 15.17l-.99-2.18L5.83 12l2.18-.99L9 8.83l.99 2.18L12.17 12l-2.18.99z',
+  tune: 'M3 17v2h6v-2H3zM3 5v2h10V5H3zm10 16v-2h8v-2h-8v-2h-2v6h2zM7 9v2H3v2h4v2h2V9H7zm14 4v-2H11v2h10zm-6-4h2V7h4V5h-4V3h-2v6z',
+  close: 'M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12 19 6.41z',
+  sun: 'M12 9c1.65 0 3 1.35 3 3s-1.35 3-3 3-3-1.35-3-3 1.35-3 3-3m0-2c-2.76 0-5 2.24-5 5s2.24 5 5 5 5-2.24 5-5-2.24-5-5-5zM2 13h2c.55 0 1-.45 1-1s-.45-1-1-1H2c-.55 0-1 .45-1 1s.45 1 1 1zm18 0h2c.55 0 1-.45 1-1s-.45-1-1-1h-2c-.55 0-1 .45-1 1s.45 1 1 1zM11 2v2c0 .55.45 1 1 1s1-.45 1-1V2c0-.55-.45-1-1-1s-1 .45-1 1zm0 18v2c0 .55.45 1 1 1s1-.45 1-1v-2c0-.55-.45-1-1-1s-1 .45-1 1zM5.99 4.58a.996.996 0 0 0-1.41 0 .996.996 0 0 0 0 1.41l1.06 1.06c.39.39 1.03.39 1.41 0s.39-1.03 0-1.41L5.99 4.58zm12.37 12.37a.996.996 0 0 0-1.41 0 .996.996 0 0 0 0 1.41l1.06 1.06c.39.39 1.03.39 1.41 0a.996.996 0 0 0 0-1.41l-1.06-1.06zm1.06-10.96a.996.996 0 0 0 0-1.41.996.996 0 0 0-1.41 0l-1.06 1.06c-.39.39-.39 1.03 0 1.41s1.03.39 1.41 0l1.06-1.06zM7.05 18.36a.996.996 0 0 0 0-1.41.996.996 0 0 0-1.41 0l-1.06 1.06c-.39.39-.39 1.03 0 1.41s1.03.39 1.41 0l1.06-1.06z',
+  moon: 'M9.37 5.51A7.35 7.35 0 0 0 9.1 7.5c0 4.08 3.32 7.4 7.4 7.4.68 0 1.35-.09 1.99-.27A7.014 7.014 0 0 1 12 19c-3.86 0-7-3.14-7-7 0-2.93 1.81-5.45 4.37-6.49zM12 3a9 9 0 1 0 9 9c0-.46-.04-.92-.1-1.36a5.389 5.389 0 0 1-4.4 2.26 5.403 5.403 0 0 1-3.14-9.8c-.44-.06-.9-.1-1.36-.1z',
+};
+const icon = (d: string) => `<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="${d}"/></svg>`;
+// The drawer, in the app's order: every section, then the tools off the bar,
+// then the ways out. Rows are icon + label, as in the app's menu.
+const drawerMain = ['home', 'ask', 'screener', 'portfolio', 'lab', 'news', 'glossary']
+  .map((id) => nav.find((n) => n.id === id)!)
+  .map((n) => ({ ...n, d: n.icon ?? IC[n.id] }));
+const activeLabel = nav.find((n) => n.id === active)?.label ?? title ?? '';
+// The date of the last close, on every page: testers read "yesterday" as a
+// delay until the app said each session lands the following morning.
+const latestBar: string = (meta as any).latestBar ?? '';
+const closeLabel = latestBar
+  ? new Date(latestBar + 'T12:00:00Z').toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })
+  : '';
+const fullTitle = title ? (title.startsWith('AlfaCat') ? title : `${title} · AlfaCat`) : 'AlfaCat — Markets Analytics Workbench';
+// Search engines cut a description at ~155 characters; past that it is
+// truncated mid-sentence (Ahrefs flagged 2,894 pages, Oct 2026).
+const clip = (t: string, n = 155) => (t.length <= n ? t : t.slice(0, t.lastIndexOf(' ', n - 1)).replace(/[,;:·—\s]+$/, '') + '…');
+const desc = clip(description ?? 'A markets workbench on end-of-day data: screener, watchlist, portfolio, risk lab and glossary for stocks, ETFs, crypto, FX and commodities.');
+const canonicalPath = Astro.url.pathname.endsWith('/') ? Astro.url.pathname : Astro.url.pathname + '/';
+// Pages normalises every path to a trailing slash, so the canonical has to
+// name the form that actually answers 200 — without it, it points at a 308.
+const canonical = new URL(canonicalPath, 'https://azenha.ai').href;
+const ogTitle = fullTitle;
+const ogImage = ogImageProp ?? 'https://azenha.ai/alfacat/og.png?v=2';
+---
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="robots" content="index, follow, max-snippet:-1, max-image-preview:large, max-video-preview:-1" />
+    <link rel="icon" type="image/svg+xml" href={`${base}/favicon.svg`} />
+    <link rel="apple-touch-icon" sizes="180x180" href={`${base}/apple-touch-icon.png?v=2`} />
+    <link rel="apple-touch-icon-precomposed" href={`${base}/apple-touch-icon.png?v=2`} />
+    <link rel="manifest" href={`${base}/manifest.webmanifest`} />
+    <meta name="color-scheme" content="dark light" />
+    <meta name="theme-color" content="#0d0f11" id="theme-color" />
+    <meta name="apple-mobile-web-app-title" content="AlfaCat" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <script is:inline>
+      // The device's theme unless a choice was stored; before the first paint,
+      // so nothing flashes. The sun button stores the choice.
+      try {
+        var t = localStorage.getItem('ac-theme');
+        if (t === 'light' || (!t && matchMedia('(prefers-color-scheme: light)').matches)) document.documentElement.setAttribute('data-theme', 'light');
+      } catch (e) {}
+    </script>
+    <script is:inline>
+      // A phone sees only its own store: App Store on iPhone and iPad (iPadOS
+      // reports itself as a Mac, so a touch screen gives it away), Google
+      // Play on Android. Computers keep both. Set before the first paint.
+      (function () {
+        var ua = navigator.userAgent || '';
+        var os = /android/i.test(ua) ? 'android'
+          : (/iPhone|iPad|iPod/.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1)) ? 'ios' : '';
+        if (os) document.documentElement.setAttribute('data-os', os);
+      })();
+    </script>
+    <title>{fullTitle}</title>
+    <meta name="description" content={desc} />
+    <link rel="canonical" href={canonical} />
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="AlfaCat" />
+    <meta property="og:title" content={ogTitle} />
+    <meta property="og:description" content={desc} />
+    <meta property="og:url" content={canonical} />
+    <meta property="og:image" content={ogImage} />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content={ogTitle} />
+    <meta name="twitter:description" content={desc} />
+    <meta name="twitter:image" content={ogImage} />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;800&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet" />
+    <script src={`${base}/watchlist.js`}></script>
+    {import.meta.env.PROD && (
+      <>
+        <script is:inline async src="https://www.googletagmanager.com/gtag/js?id=G-M2PTQLF903"></script>
+        <script is:inline>
+          window.dataLayer = window.dataLayer || [];
+          function gtag(){dataLayer.push(arguments);}
+          gtag('js', new Date());
+          gtag('config', 'G-M2PTQLF903');
+          // Store-badge clicks, so GA4 shows which pages send people to the
+          // app. One delegated listener covers the footer badges and any
+          // store link a page adds later.
+          document.addEventListener('click', function (e) {
+            var a = e.target.closest && e.target.closest('a[href*="apps.apple.com"], a[href*="play.google.com/store"], a[href$=".apk"]');
+            if (!a) return;
+            var store = a.href.indexOf('apps.apple.com') >= 0 ? 'app_store' : a.href.indexOf('play.google.com') >= 0 ? 'google_play' : 'apk';
+            // The phone bar reports as one place, whatever page it sits on.
+            var seg = a.closest('#ac-appbar') ? 'mobile_banner' : location.pathname.replace(/^\/alfacat\/?/, '').split('/')[0] || 'home';
+            gtag('event', 'store_click', { store: store, page_type: seg, link_url: a.href, transport_type: 'beacon' });
+          }, true);
+        </script>
+      </>
+    )}
+    <!-- Smart App Banner: Safari's own strip, linking to the App Store.
+         Switched on 24 Aug 2026 — the app is live. -->
+    <meta name="apple-itunes-app" content="app-id=6797792137" />
+    {/* The app itself, for search engines: on the home page only, where the
+        page is about AlfaCat as a whole rather than one ticker or tool. */}
+    {canonicalPath === '/alfacat/' && (
+      <script type="application/ld+json" set:html={JSON.stringify({
+        '@context': 'https://schema.org',
+        '@type': 'MobileApplication',
+        name: 'AlfaCat Stocks',
+        operatingSystem: 'iOS, Android',
+        applicationCategory: 'FinanceApplication',
+        description: 'End-of-day markets: a screener across stocks, ETFs, crypto, FX and indexes, theme baskets, Ask AI, news and an on-device portfolio. Not investment advice.',
+        url: 'https://azenha.ai/alfacat/',
+        sameAs: ['https://apps.apple.com/app/alfacat-stocks/id6797792137',
+                 'https://play.google.com/store/apps/details?id=ai.azenha.alfacat'],
+        offers: { '@type': 'Offer', price: '0', priceCurrency: 'USD' },
+        publisher: { '@type': 'Organization', name: 'Azenha AI', url: 'https://azenha.ai' },
+      })} />
+    )}
+  </head>
+  <body>
+    <header class="site-header">
+      <div class="container">
+        <a class="brand" href={`${base}/`}>
+          <span class="mark">α</span>
+          <span class="name">Alfa<b>Cat</b></span>
+        </a>
+        <nav class="nav">
+          {/* The same six places as the app's bar, in its order, on one
+              line. Compare, Lab and the calendar live in the burger. On a
+              phone the bottom bar carries the six and this row goes. */}
+          {bar.map((n) => <a href={n.href} class={active === n.id ? 'active' : ''}>{n.label}</a>)}
+        </nav>
+        <span class="hdr-section">{activeLabel}</span>
+        <div class="hdr-actions">
+          {closeLabel && <span class="fresh" title="End-of-day data; each session appears the following morning">Closes as of {closeLabel}</span>}
+          <a class="hdr-get" href={`${base}/apps/`}><Fragment set:html={icon(IC.phone)} /> Get the app</a>
+          <button type="button" class="icon-btn" id="search-btn" aria-label="Search a ticker (⌘K)" title="Search · ⌘K"><Fragment set:html={icon(IC.search)} /></button>
+          <button type="button" class="icon-btn js-theme-toggle" id="theme-btn" aria-label="Toggle theme" title="Theme"><span class="i-sun"><Fragment set:html={icon(IC.sun)} /></span><span class="i-moon"><Fragment set:html={icon(IC.moon)} /></span></button>
+          <button type="button" class="burger" id="burger" aria-label="Menu" aria-expanded="false" aria-controls="drawer">
+            <span></span><span></span><span></span>
+          </button>
+        </div>
+      </div>
+    </header>
+    {/* Search: one dialog for every page, over the whole book. Opened by the
+        magnifier, ⌘K / Ctrl+K or "/"; the index is fetched on first open. */}
+    <div class="search-dlg" id="search-dlg" hidden>
+      <div class="search-box" role="dialog" aria-modal="true" aria-label="Search">
+        <div class="search-row">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M15.5 14h-.79l-.28-.27A6.47 6.47 0 0 0 16 9.5 6.5 6.5 0 1 0 9.5 16c1.61 0 3.09-.59 4.23-1.57l.27.28v.79l5 4.99L20.49 19l-4.99-5zm-6 0C7.01 14 5 11.99 5 9.5S7.01 5 9.5 5 14 7.01 14 9.5 11.99 14 9.5 14z"/></svg>
+          <input id="search-in" type="search" placeholder="Ticker or company — AAPL, Apple, Shell…" autocomplete="off" autocorrect="off" autocapitalize="characters" spellcheck="false" />
+          <button type="button" class="search-close" id="search-close" aria-label="Close">Esc</button>
+        </div>
+        <ul class="search-list" id="search-list" role="listbox"></ul>
+        <p class="search-hint dim">↑↓ to move · Enter opens · Esc closes</p>
+      </div>
+    </div>
+    <div class="drawer-overlay" id="drawer-overlay" hidden></div>
+    <aside class="drawer" id="drawer" aria-hidden="true" aria-label="Menu">
+      <div class="drawer-head">
+        <a class="brand" href={`${base}/`}><span class="mark">α</span><span class="name">Alfa<b>Cat</b></span></a>
+        <button type="button" class="icon-btn" id="drawer-close" aria-label="Close menu"><Fragment set:html={icon(IC.close)} /></button>
+      </div>
+      <nav class="drawer-nav">
+        {drawerMain.map((n) => <a href={n.href} class={active === n.id ? 'active' : ''}><Fragment set:html={icon(n.d)} /><span>{n.label}</span></a>)}
+        <div class="drawer-sep"></div>
+        <a href={`${base}/themes/ai/`}><Fragment set:html={icon(IC.heat)} /><span>AI build-out &amp; themes</span></a>
+        <a href={`${base}/compare/`} class={active === 'compare' ? 'active' : ''}><Fragment set:html={icon(IC.compare)} /><span>Compare</span></a>
+        <a href={`${base}/markets/?view=heat`}><Fragment set:html={icon(IC.heat)} /><span>Heatmap</span></a>
+        <a href={`${base}/calendar/`} class={active === 'calendar' ? 'active' : ''}><Fragment set:html={icon(IC.calendar)} /><span>Earnings calendar</span></a>
+        <button type="button" id="drawer-search"><Fragment set:html={icon(IC.search)} /><span>Search a ticker</span></button>
+        <div class="drawer-sep"></div>
+        <a href={`${base}/apps/`}><Fragment set:html={icon(IC.phone)} /><span>Get the app</span></a>
+        <a href="https://t.me/alfacat_ebot" target="_blank" rel="noopener"><Fragment set:html={icon(IC.send)} /><span>Telegram bot</span></a>
+        <a href="mailto:agent@azenha.ai?subject=AlfaCat"><Fragment set:html={icon(IC.mail)} /><span>Contact</span></a>
+        <a href={`${base}/support/`}><Fragment set:html={icon(IC.help)} /><span>Support</span></a>
+        <a href={`${base}/privacy/`}><Fragment set:html={icon(IC.privacy)} /><span>Privacy policy</span></a>
+        <a href="https://azenha.ai/studio/"><Fragment set:html={icon(IC.studio)} /><span>About Azenha.ai studio</span></a>
+        <div class="drawer-sep"></div>
+        <div class="theme-row">
+          <span>Theme</span>
+          <div class="seg theme-seg" role="group" aria-label="Theme">
+            <button type="button" data-theme-set="system">System</button>
+            <button type="button" data-theme-set="light">Light</button>
+            <button type="button" data-theme-set="dark">Dark</button>
+          </div>
+        </div>
+      </nav>
+      <div class="drawer-sep"></div>
+      <details class="cabinet" id="extras-box">
+        <summary class="drawer-label"><Fragment set:html={icon(IC.tune)} /> Extras</summary>
+        <div class="cab-body">
+          <label class="switch" style="margin:8px 0 6px"><input type="checkbox" id="ru-switch" /><span class="track"></span>RU listings &amp; frozen assets</label>
+          <p class="cab-note dim" style="font-size:12px">Show MOEX instruments and the ❄ frozen flag.</p>
+          <div style="margin-top:14px">
+            <b style="font-size:13px">Totals in</b>
+            <p class="cab-note dim" style="font-size:12px;margin:2px 0 8px">Portfolio sums are converted at yesterday’s close.</p>
+            <div id="ccy-chips" class="ccy-chips"></div>
+          </div>
+        </div>
+      </details>
+    </aside>
+    <slot />
+    {/* The two store badges above every page's footer, as on Madeira Ativa:
+        the app is on both stores, and a reader on a phone is one tap from it. */}
+    <div class="store-badges" hidden={hideBadges}>
+      <a class="store-badge sb-apple" href={appStoreHref} target="_blank" rel="noopener">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M16.4 12.8c0-2.1 1.7-3.1 1.8-3.2-1-1.4-2.5-1.6-3-1.6-1.3-.1-2.5.7-3.1.7-.7 0-1.7-.7-2.8-.7-1.4 0-2.7.8-3.4 2.1-1.5 2.6-.4 6.4 1.1 8.5.7 1 1.5 2.2 2.7 2.1 1.1 0 1.5-.7 2.8-.7s1.7.7 2.8.7c1.2 0 1.9-1 2.6-2.1.8-1.2 1.1-2.3 1.2-2.4 0 0-2.7-1-2.7-3.4ZM14.3 6.6c.6-.7 1-1.7.9-2.7-.9 0-1.9.6-2.5 1.3-.6.7-1 1.6-.9 2.6 1 .1 2-.5 2.5-1.2Z"/></svg>
+        <span><small>Download on the</small>App Store</span>
+      </a>
+      <a class="store-badge sb-play" href="https://play.google.com/store/apps/details?id=ai.azenha.alfacat" target="_blank" rel="noopener">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="#00d7fe" d="M4.6 2.6a1 1 0 0 0-.5.9v17a1 1 0 0 0 .5.9l9.1-9.4-9.1-9.4Z"/><path fill="#00f076" d="m14.8 10.9 2.9-3-9.9-5.6 7 8.6Z"/><path fill="#ff3a44" d="m14.8 13.1-7 8.6 9.9-5.6-2.9-3Z"/><path fill="#ffd500" d="m18.9 10.9-2.4-1.4-3 3.5 3 3.5 2.4-1.4c.9-.5.9-1.7 0-2.2Z"/></svg>
+        <span><small>Get it on</small>Google Play</span>
+      </a>
+    </div>
+    <footer class="site-footer">
+      <div class="container">
+        <p><b>AlfaCat</b> · personal markets workbench · part of <a href="https://azenha.ai">azenha.ai</a> · <a href="https://azenha.ai/apps/">all apps</a> · <a href={`${base}/tickers/`}>all instruments</a></p>
+        <p>Follow the studio: <a href="https://www.instagram.com/azenha.ai/" target="_blank" rel="me noopener">Instagram @azenha.ai</a> · <a href="https://www.facebook.com/Azenha.AI" target="_blank" rel="me noopener">Facebook</a></p>
+        <p>Not investment advice. A research tool — data may be delayed. You decide, you trade.{closeLabel && <> Closes as of {closeLabel}; each session appears the following morning.</>}</p>
+      </div>
+    </footer>
+    {/* The bottom bar on phones: the six places above, lit by the page's
+        `active`. A ticker page lights Markets, the page it is reached from. */}
+    <nav class="tabbar" aria-label="Sections">
+      {bar.map((n) => <a href={n.href} class={active === n.id ? 'on' : ''} aria-current={active === n.id ? 'page' : undefined}><svg viewBox="0 0 24 24" aria-hidden="true"><path d={n.icon}/></svg><span>{n.label}</span></a>)}
+    </nav>
+    {/* "Get the app" on phones: one slim bar above the bottom bar, each phone
+        sent to its own store. iOS Safari already shows Apple's Smart App
+        Banner (the apple-itunes-app meta above), so this bar is for iOS in
+        Chrome, Firefox and the like, and for Android. The script below
+        decides; without it the bar stays hidden. */}
+    <div class="appbar" id="ac-appbar" hidden>
+      <img class="appbar-icon" src={`${base}/icon-192.png`} width="40" height="40" alt="" />
+      <div class="appbar-text">
+        <b id="ac-appbar-title">Track this in the app</b>
+        <span class="sb-play">Free on Google Play</span>
+        <span class="sb-apple">Free on the App Store</span>
+      </div>
+      <a class="appbar-get sb-play" href="https://play.google.com/store/apps/details?id=ai.azenha.alfacat&referrer=utm_source%3Dsite%26utm_medium%3Dmobile_banner" target="_blank" rel="noopener">Install</a>
+      <a class="appbar-apk sb-play" href="/dl/AlfaCat.apk" download>APK</a>
+      <a class="appbar-get sb-apple" href="https://apps.apple.com/app/alfacat-stocks/id6797792137?pt=129240922&ct=mobile_banner&mt=8" target="_blank" rel="noopener">Get</a>
+      <button type="button" class="appbar-x" id="ac-appbar-x" aria-label="Dismiss">&times;</button>
+    </div>
+    <script is:inline>
+      (function () {
+        var bar = document.getElementById('ac-appbar');
+        var root = document.documentElement, os = root.getAttribute('data-os');
+        if (!bar || !os) return;                       // a computer: no bar
+        var ua = navigator.userAgent || '';
+        try { if (window.top !== window.self) return; } catch (e) { return; }
+        // Inside an app's web view (ours passes ?app=1; Android marks any web
+        // view with "; wv)") or the installed web app: already there.
+        if (/[?&](app|embed|shell)(=|&|$)/.test(location.search) || /; wv\)/.test(ua)) return;
+        try { if (matchMedia('(display-mode: standalone)').matches || navigator.standalone) return; } catch (e) {}
+        // iOS Safari draws Apple's own banner from the meta tag; a second
+        // one would stack on it. Other iOS browsers (CriOS, FxiOS...) and
+        // in-app browsers do not, so they get this one.
+        if (os === 'ios' && /Safari\//.test(ua) && !/CriOS|FxiOS|EdgiOS|OPiOS|GSA\/|FBAN|FBAV|Instagram|YaBrowser|DuckDuckGo/.test(ua)) return;
+        var KEY = 'ac-appbar-hidden';
+        try { var until = +localStorage.getItem(KEY); if (until && Date.now() < until) return; } catch (e) {}
+        // A ticker page names the ticker, and its own app card counts as
+        // the prompt while it is on screen: one prompt per screen.
+        var card = document.getElementById('handoff');
+        var sym = card && card.getAttribute('data-symbol');
+        if (sym) document.getElementById('ac-appbar-title').textContent = 'Track ' + sym + ' in the app';
+        var send = function (name) { try { if (typeof gtag === 'function') gtag('event', name, { platform: os, page_type: location.pathname.replace(/^\/alfacat\/?/, '').split('/')[0] || 'home' }); } catch (e) {} };
+        bar.hidden = false;
+        document.body.classList.add('has-appbar');
+        send('app_banner_view');
+        // Store badges already on screen (the ticker card, the row above the
+        // footer) make the bar redundant there.
+        if ('IntersectionObserver' in window) {
+          var seen = new Set();
+          var io = new IntersectionObserver(function (es) {
+            es.forEach(function (x) { if (x.isIntersecting) seen.add(x.target); else seen.delete(x.target); });
+            bar.classList.toggle('appbar-off', seen.size > 0);
+          });
+          document.querySelectorAll('#handoff, .store-badges:not([hidden])').forEach(function (el) { io.observe(el); });
+        }
+        var close = function (e) {
+          if (e && e.preventDefault) e.preventDefault();
+          bar.hidden = true;
+          document.body.classList.remove('has-appbar');
+          try { localStorage.setItem(KEY, String(Date.now() + 14 * 864e5)); } catch (err) {}
+          send('app_banner_dismiss');
+        };
+        document.getElementById('ac-appbar-x').addEventListener('click', close);
+      })();
+    </script>
+    <script is:inline>
+      // The header sun is hidden on mobile (it overlapped the burger); the same
+      // toggle also lives inside the drawer. Wire every .js-theme-toggle.
+      const themeColor = () => {
+        const m = document.getElementById('theme-color');
+        if (m) m.setAttribute('content', document.documentElement.getAttribute('data-theme') === 'light' ? '#f6f8f8' : '#0d0f11');
+      };
+      themeColor();
+      document.querySelectorAll('.js-theme-toggle').forEach((btn) => btn.addEventListener('click', () => {
+        const light = document.documentElement.getAttribute('data-theme') === 'light';
+        if (light) { document.documentElement.removeAttribute('data-theme'); try { localStorage.setItem('ac-theme', 'dark'); } catch (e) {} }
+        else { document.documentElement.setAttribute('data-theme', 'light'); try { localStorage.setItem('ac-theme', 'light'); } catch (e) {} }
+        themeColor();
+      }));
+      // The three-way row in the drawer.
+      (function () {
+        const seg = document.querySelector('.theme-seg');
+        if (!seg) return;
+        const apply = () => {
+          let v = 'system'; try { v = localStorage.getItem('ac-theme') || 'system'; } catch (e) {}
+          seg.querySelectorAll('button').forEach((b) => b.classList.toggle('on', b.dataset.themeSet === v));
+        };
+        seg.addEventListener('click', (e) => {
+          const b = e.target.closest('[data-theme-set]'); if (!b) return;
+          const v = b.dataset.themeSet;
+          try { if (v === 'system') localStorage.removeItem('ac-theme'); else localStorage.setItem('ac-theme', v); } catch (e) {}
+          const light = v === 'light' || (v === 'system' && matchMedia('(prefers-color-scheme: light)').matches);
+          if (light) document.documentElement.setAttribute('data-theme', 'light'); else document.documentElement.removeAttribute('data-theme');
+          themeColor(); apply();
+        });
+        document.querySelectorAll('.js-theme-toggle').forEach((btn) => btn.addEventListener('click', apply));
+        apply();
+      })();
+      // No stored choice: keep following the device when it switches.
+      try {
+        matchMedia('(prefers-color-scheme: light)').addEventListener('change', (e) => {
+          if (localStorage.getItem('ac-theme')) return;
+          if (e.matches) document.documentElement.setAttribute('data-theme', 'light'); else document.documentElement.removeAttribute('data-theme');
+          themeColor();
+        });
+      } catch (e) {}
+
+      // --- Skeletons: a grey stand-in sits where a script will draw, and
+      // goes the moment the target has content (or after 15 s, whatever
+      // happened), so the page never jumps and never shows a stale ghost.
+      document.querySelectorAll('[data-skel-for]').forEach((el) => {
+        const target = document.querySelector(el.getAttribute('data-skel-for'));
+        const done = () => el.remove();
+        if (!target) return done();
+        if (target.children.length) return done();
+        const mo = new MutationObserver(() => { if (target.children.length) { mo.disconnect(); done(); } });
+        mo.observe(target, { childList: true });
+        setTimeout(() => { mo.disconnect(); done(); }, 15000);
+      });
+
+      // --- Search ---
+      (function () {
+        const dlg = document.getElementById('search-dlg'), input = document.getElementById('search-in'), list = document.getElementById('search-list');
+        const btn = document.getElementById('search-btn');
+        if (!dlg || !input || !list || !btn) return;
+        const base = btn.closest('body') && document.querySelector('.brand')?.getAttribute('href')?.replace(/\/$/, '') || '';
+        const CLASS = { 'us-stock': 'US', 'ca-stock': 'Canada', 'eu-stock': 'Europe', 'asia-stock': 'Asia', etf: 'ETF', moex: 'MOEX', crypto: 'Crypto', fx: 'FX', commodity: 'Commodity', index: 'Index' };
+        let rows = null, sel = 0, shown = [];
+        const recent = () => { try { return JSON.parse(localStorage.getItem('ac-recent')) || []; } catch (e) { return []; } };
+        async function load() {
+          if (rows) return rows;
+          try { rows = await fetch(base + '/search.json').then((r) => r.json()); } catch (e) { rows = []; }
+          return rows;
+        }
+        const esc = (s) => String(s).replace(/[<>&]/g, (c) => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;' }[c]));
+        function rank(q) {
+          q = q.trim().toLowerCase();
+          if (!q) {
+            const r = recent();
+            return r.map((s) => rows.find((x) => x[0] === s)).filter(Boolean).slice(0, 8);
+          }
+          const out = [];
+          for (const r of rows) {
+            const sym = r[0].toLowerCase(), name = r[1].toLowerCase();
+            let score = 0;
+            if (sym === q) score = 100; else if (sym.startsWith(q)) score = 80; else if (name.startsWith(q)) score = 70;
+            else if (name.split(/\s+/).some((w) => w.startsWith(q))) score = 60; else if (sym.includes(q)) score = 40; else if (name.includes(q)) score = 30;
+            if (score) out.push([score, r]);
+          }
+          out.sort((a, b) => b[0] - a[0] || a[1][0].length - b[1][0].length);
+          return out.slice(0, 12).map((x) => x[1]);
+        }
+        function paint() {
+          const q = input.value;
+          shown = rank(q);
+          sel = 0;
+          if (!shown.length) { list.innerHTML = q.trim() ? '<li class="search-none">Nothing in the book for “' + esc(q.trim()) + '”.</li>' : '<li class="search-none">Type a ticker or a company name.</li>'; return; }
+          list.innerHTML = (q.trim() ? '' : '<li class="search-head">Recent</li>') + shown.map((r, i) =>
+            '<li role="option" data-i="' + i + '"' + (i === 0 ? ' class="sel" aria-selected="true"' : '') + '><a href="' + base + '/ticker/' + r[3] + '/"><b>' + esc(r[0]) + '</b><span>' + esc(r[1]) + '</span><em>' + esc(CLASS[r[2]] || r[2]) + '</em></a></li>').join('');
+        }
+        function move(d) {
+          if (!shown.length) return;
+          sel = (sel + d + shown.length) % shown.length;
+          list.querySelectorAll('li[role=option]').forEach((li, i) => { li.classList.toggle('sel', i === sel); li.setAttribute('aria-selected', String(i === sel)); });
+          list.querySelector('li.sel')?.scrollIntoView({ block: 'nearest' });
+        }
+        async function open() {
+          dlg.hidden = false; document.body.classList.add('search-open');
+          input.value = ''; list.innerHTML = '<li class="search-none">Loading the book…</li>';
+          input.focus();
+          await load(); paint();
+        }
+        function close() { dlg.hidden = true; document.body.classList.remove('search-open'); }
+        btn.addEventListener('click', open);
+        document.getElementById('drawer-search')?.addEventListener('click', () => { document.body.classList.remove('drawer-open'); document.getElementById('drawer')?.setAttribute('aria-hidden', 'true'); const o = document.getElementById('drawer-overlay'); if (o) o.hidden = true; document.getElementById('burger')?.classList.remove('is-open'); open(); });
+        document.getElementById('search-close')?.addEventListener('click', close);
+        dlg.addEventListener('click', (e) => { if (e.target === dlg) close(); });
+        input.addEventListener('input', paint);
+        input.addEventListener('keydown', (e) => {
+          if (e.key === 'ArrowDown') { e.preventDefault(); move(1); }
+          else if (e.key === 'ArrowUp') { e.preventDefault(); move(-1); }
+          else if (e.key === 'Enter') { const a = list.querySelector('li.sel a'); if (a) location.href = a.href; }
+          else if (e.key === 'Escape') close();
+        });
+        document.addEventListener('keydown', (e) => {
+          const typing = /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName || '') || document.activeElement?.isContentEditable;
+          if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); dlg.hidden ? open() : close(); }
+          else if (e.key === '/' && !typing && dlg.hidden) { e.preventDefault(); open(); }
+          else if (e.key === 'Escape' && !dlg.hidden) close();
+        });
+      })();
+
+      // --- RU mode (MOEX listings + the frozen flag), shared via window.RU ---
+      (function () {
+        const box = document.getElementById('ru-switch');
+        if (!box) return;
+        const apply = (on) => {
+          box.checked = on;
+          document.body.classList.toggle('ru-on', on);
+          document.querySelectorAll('.ru-only').forEach((el) => {
+            el.style.display = on ? '' : 'none';
+          });
+        };
+        apply(window.RU?.on() ?? false);
+        box.addEventListener('change', () => {
+          window.RU?.set(box.checked);
+          apply(box.checked);
+        });
+        document.addEventListener('ru-change', (e) => apply(!!e.detail));
+      })();
+
+      // --- Display currency chips ---
+      (function () {
+        const box = document.getElementById('ccy-chips');
+        if (!box || !window.CCY) return;
+        const draw = () => {
+          const cur = window.CCY.get();
+          box.innerHTML = window.CCY.list
+            .map((c) => `<button type="button" class="ccy-chip${c === cur ? ' on' : ''}" data-ccy="${c}">${c}</button>`)
+            .join('');
+        };
+        draw();
+        box.addEventListener('click', (e) => {
+          const b = e.target.closest('[data-ccy]');
+          if (!b) return;
+          window.CCY.set(b.dataset.ccy);
+          draw();
+        });
+        document.addEventListener('ccy-change', draw);
+      })();
+
+      // --- Burger drawer ---
+      (function () {
+        const burger = document.getElementById('burger');
+        const drawer = document.getElementById('drawer');
+        const overlay = document.getElementById('drawer-overlay');
+        if (!burger || !drawer || !overlay) return;
+        const setOpen = (open) => {
+          document.body.classList.toggle('drawer-open', open);
+          burger.classList.toggle('is-open', open);
+          burger.setAttribute('aria-expanded', String(open));
+          drawer.setAttribute('aria-hidden', String(!open));
+          overlay.hidden = !open;
+        };
+        burger.addEventListener('click', () => setOpen(!document.body.classList.contains('drawer-open')));
+        overlay.addEventListener('click', () => setOpen(false));
+        document.getElementById('drawer-close')?.addEventListener('click', () => setOpen(false));
+        document.addEventListener('keydown', (e) => { if (e.key === 'Escape') setOpen(false); });
+        // Close after tapping a nav link (same-page anchors / navigation feels snappier)
+        drawer.querySelectorAll('.drawer-nav a').forEach((a) => a.addEventListener('click', () => setOpen(false)));
+
+      })();
+    </script>
+
+    <script is:inline>
+      // Without a worker with a fetch handler Chrome does not treat the
+      // site as an app and shows no install button.
+      if ('serviceWorker' in navigator) addEventListener('load', function () {
+        navigator.serviceWorker.register('/alfacat/sw.js', { scope: '/alfacat/' })
+          .catch(function () {});
+      });
+    </script>
+  
+<style is:global>
+  /* A cropped chart leaves the page title out of frame, so the block that
+     holds it carries the address. Thumbnails are not charts. */
+  .src-line { margin: 10px 0 0; text-align: right; font-family: ui-monospace,
+    SFMono-Regular, Menlo, monospace; font-size: 11px; letter-spacing: .05em;
+    opacity: .45; }
+</style>
+<script is:inline>
+  (function () {
+    function tag() {
+      document.querySelectorAll('.card, [class*=chart-]').forEach(function (b) {
+        var c = b.querySelector('canvas, svg');
+        if (!c) return;
+        var r = c.getBoundingClientRect();
+        if (r.width < 300 || r.height < 140) return;
+        if (b.querySelector('.src-line')) return;
+        if (b.parentElement && b.parentElement.closest('.card, [class*=chart-]')) return;
+        var p = document.createElement('p');
+        p.className = 'src-line';
+        p.textContent = 'azenha.ai/alfacat';
+        b.appendChild(p);
+      });
+    }
+    tag();
+    window.addEventListener('load', tag);
+    setTimeout(tag, 1200);
+  })();
+</script>
+</body>
+</html>

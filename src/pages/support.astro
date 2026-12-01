@@ -1,0 +1,56 @@
+---
+import BaseLayout from '../layouts/BaseLayout.astro';
+---
+<BaseLayout active="" title="Support" description="Help for AlfaCat on the web and in the app: where the data comes from, what each screen shows, common questions, and how to reach Azenha AI by email.">
+  <div class="container">
+    <main>
+      <div class="sec-head"><h1>Support — AlfaCat app</h1></div>
+      <p class="dim" style="margin-top:-8px">
+        Help for the AlfaCat mobile app.
+      </p>
+
+      <section class="card" style="margin:16px 0">
+        <h3>Contact</h3>
+        <p>
+          Email <a href="mailto:agent@azenha.ai">agent@azenha.ai</a>
+          — questions, bug reports and suggestions are all welcome. We usually
+          reply within a couple of days.
+        </p>
+      </section>
+
+      <section class="card" style="margin:16px 0">
+        <h3>Common questions</h3>
+        <p>
+          <b>Where does the data come from?</b><br />
+          The app shows the same public end-of-day dataset as this website.
+          Quotes are not real-time: figures update once per trading day.
+        </p>
+        <p>
+          <b>My watchlist or portfolio disappeared.</b><br />
+          Both live only on your device — the app has no accounts and no cloud
+          sync. Deleting or reinstalling the app clears them; there is no way to
+          restore them from our side, because we never had them.
+        </p>
+        <p>
+          <b>The app shows old data or empty screens.</b><br />
+          The first launch needs an internet connection; afterwards the app
+          works from its local cache. If a screen looks stale, check the
+          connection and pull to refresh, or reopen the app.
+        </p>
+        <p>
+          <b>Can I trade from the app?</b><br />
+          No. AlfaCat is a read-only viewer for information and education. It
+          places no orders and connects to no broker.
+        </p>
+      </section>
+
+      <section class="card" style="margin:16px 0">
+        <h3>Privacy</h3>
+        <p>
+          No account, no tracking, no ads. The only thing that leaves your device is a question you choose to send to Ask AI for a summary, or an AI answer you report — never anything that identifies you. Details:
+          <a href="/alfacat/privacy/">privacy policy</a>.
+        </p>
+      </section>
+    </main>
+  </div>
+</BaseLayout>

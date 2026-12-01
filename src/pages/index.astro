@@ -1,0 +1,314 @@
+---
+import BaseLayout from '../layouts/BaseLayout.astro';
+import newsData from '../data/news.json';
+const base = import.meta.env.BASE_URL.replace(/\/$/, '');
+// Index chart, feed and changelog render client-side from the same /data
+// endpoints the app reads, so web and app share one source of truth.
+
+// News ticker on this page (the price tape lives on the Markets dashboard).
+// Flatten the per-symbol headlines, dedupe by title, keep the newest 24.
+const seen = new Set<string>();
+const newsTape: { symbol: string; title: string; link: string; ts: number }[] = [];
+for (const [symbol, items] of Object.entries(newsData as Record<string, any>)) {
+  if (symbol.startsWith('_') || !Array.isArray(items)) continue;
+  for (const it of items) {
+    if (!it?.t || !it?.l) continue;
+    const key = it.t.trim().toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    newsTape.push({ symbol, title: it.t, link: it.l, ts: Date.parse(it.d) || 0 });
+  }
+}
+newsTape.sort((a, b) => b.ts - a.ts);
+const tape = newsTape.slice(0, 24);
+const clip = (s: string) => (s.length > 70 ? s.slice(0, 68) + '…' : s);
+---
+<BaseLayout active="news" title="AlfaCat — Market News &amp; End-of-Day Data" description="Markets without the noise: end-of-day data, theme baskets, a 2,600+ screener, Ask AI, news and a portfolio on your phone. Free, no account, no ads.">
+  <div class="tape" aria-hidden="true">
+    <div class="tape-track">
+      {[0, 1].map(() => (
+        <div class="tape-copy">
+          {[...tape, ...tape].map((h) => (
+            <a class="tape-chip" href={h.link} target="_blank" rel="noopener nofollow" tabindex="-1">
+              <span class="tape-sym">{h.symbol}</span>
+              <span class="tape-news">{clip(h.title)}</span>
+            </a>
+          ))}
+        </div>
+      ))}
+    </div>
+  </div>
+  <div class="container">
+    <main>
+      <div class="sec-head" style="margin-top:8px"><h2>Market movement</h2><span class="dim" id="mv-note">indexed to 100 · end-of-day</span></div>
+      <p class="dim intro-line" title="AlfaCat Composite is an equal-weight index of every US stock and ETF in the book, rebuilt whenever the book changes; the line names its constituent count.">Each line starts at 100, so you compare shape, not price.</p>
+
+      <div class="card" style="margin:14px 0">
+        <div class="chip-row" id="lines" style="margin-bottom:10px"></div>
+        <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:10px">
+          <div class="chip-row" id="mv-periods"></div>
+          <span style="flex:1"></span>
+          <select id="mv-pick" class="chip" style="max-width:180px" aria-label="Add an instrument to the chart"><option value="">＋ Add a line…</option></select>
+        </div>
+        <div class="chart-wrap" style="position:relative">
+          <div class="skel chart-skel" data-skel-for="#mv-paths"></div>
+          <svg id="mv-chart" viewBox="0 0 1000 320" preserveAspectRatio="none" style="width:100%;height:300px">
+            <g id="mv-grid"></g>
+            <g id="mv-paths"></g>
+          </svg>
+          <div class="ylab" id="mv-hi" style="top:2px"></div>
+          <div class="ylab" id="mv-lo" style="bottom:2px;top:auto"></div>
+        </div>
+        <!-- Date axis: without it the window is a mystery ("what period is this?"). -->
+        <div id="mv-xaxis" class="dim" style="display:flex;justify-content:space-between;font-size:11px;margin-top:4px"></div>
+        <div id="mv-legend" class="dim" style="font-size:12px;margin-top:10px;display:flex;flex-wrap:wrap;gap:14px"></div>
+      </div>
+
+      <section style="margin-top:24px">
+        <div id="weekly-note"></div>
+        <div class="sec-head"><h2>Latest headlines</h2><span class="dim">newest first · links open the source</span></div>
+        <div id="feed" class="news-list"><p class="dim">Loading…</p></div>
+        <p class="dim" style="font-size:11px;margin-top:8px">Headlines via Yahoo Finance · not an endorsement.</p>
+      </section>
+
+      <section style="margin-top:28px">
+        <div class="sec-head"><h2>What’s new</h2><span class="dim">AlfaCat platform updates</span></div>
+        <div id="changelog"></div>
+      </section>
+
+      <p class="notice" style="margin-top:24px">Reference data for your own analysis — <b>not a recommendation</b>. End-of-day figures; the market moves on.</p>
+      <h1 class="sr-only">AlfaCat — market news</h1>
+    </main>
+  </div>
+
+  <script define:vars={{ base }}>
+    const $ = (s) => document.querySelector(s);
+    const COLORS = { ALFA: 'var(--accent)', VOO: '#60a5fa', QQQ: '#c084fc', GLD: '#fbbf24', BTC: '#fb923c' };
+    const raw = { ALFA: '#2dd4bf', AIDX: '#f472b6', VOO: '#60a5fa', QQQ: '#c084fc', GLD: '#fbbf24', BTC: '#fb923c', WTI: '#94a3b8', WHEAT: '#a3e635' };
+    const on = new Set(['ALFA', 'AIDX', 'QQQ']); // default visible lines
+    let IDX = null;
+    // Chart window in trading days; 0 = everything we have (~1 year).
+    // d = trading days on the daily axis; 'long' switches to the weekly 10Y
+    // block, where only benchmark lines exist (composites can't honestly
+    // stretch back a decade, so they drop out of that window).
+    const PERIODS = [ { k: '1M', d: 22 }, { k: '3M', d: 66 }, { k: '6M', d: 132 }, { k: '1Y', d: 0 }, { k: '10Y', long: true } ];
+    let period = 1; // default 3M — what the chart showed before periods existed
+    // Custom lines: instruments the user pinned onto the chart (e.g. NBIS).
+    // Persisted like the watchlist; series are sampled onto the shared axis.
+    const CUSTOM_KEY = 'ac-chart-symbols';
+    // Built-in lines the user has dismissed — they move into the Add picker.
+    const HIDDEN_KEY = 'ac-chart-hidden';
+    const hidden = new Set((() => { try { return JSON.parse(localStorage.getItem(HIDDEN_KEY)) || []; } catch { return []; } })());
+    const customSyms = (() => { try { return JSON.parse(localStorage.getItem(CUSTOM_KEY)) || []; } catch { return []; } })();
+    const customLines = {}; // sym -> { key, name, values (raw closes on axis) }
+    const CUSTOM_COLORS = ['#34d399', '#f87171', '#38bdf8', '#e879f9', '#facc15', '#fda4af'];
+    let UNIVERSE = [];
+
+    const fmtPct = (v) => v == null ? '—' : `${v > 0 ? '+' : ''}${v.toFixed(2)}%`;
+    // A bare YYYY-MM-DD is a calendar day: print it in UTC, or a reader west of
+    // Greenwich sees the day before.
+    const fmtDate = (s) => { const t = new Date(s); return isNaN(+t) ? '' : t.toLocaleDateString('en-US', { month: 'short', day: 'numeric', ...(/^\d{4}-\d{2}-\d{2}$/.test(s) ? { timeZone: 'UTC' } : {}) }); };
+    // Headlines come from an external feed — escape every value put into innerHTML,
+    // and only follow http(s) links, so a crafted title/URL can't inject markup.
+    const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+    const safeUrl = (u) => /^https?:\/\//i.test(String(u ?? '')) ? String(u) : '#';
+
+    async function boot() {
+      try {
+        const [idx, feed, log] = await Promise.all([
+          fetch(`${base}/data/indices.json`).then((r) => r.json()),
+          fetch(`${base}/data/news-feed.json`).then((r) => r.json()),
+          fetch(`${base}/data/changelog.json`).then((r) => r.json()),
+        ]);
+        IDX = idx;
+        renderPeriods();
+        renderChips();
+        renderChart();
+        renderFeed(feed);
+        renderLog(log);
+        initPicker();
+        // Restore previously pinned lines, then redraw once they arrive.
+        for (const sym of customSyms) loadCustom(sym, false);
+      } catch (e) {
+        $('#feed').innerHTML = '<p class="dim">Could not load news right now. Try again later.</p>';
+      }
+    }
+
+    // Chip labels stay logo-short; the legend below carries the full names.
+    const SHORT = { ALFA: 'Composite', AIDX: 'AlfaCat AI', VOO: 'S&P', QQQ: 'Nasdaq', GLD: 'Gold', BTC: 'BTC', WTI: 'Oil', WHEAT: 'Wheat' };
+
+    function allLines() { return [...IDX.lines.filter((L) => !hidden.has(L.key)), ...customSyms.map((s2) => customLines[s2]).filter(Boolean)]; }
+    function hideBuiltin(key) {
+      hidden.add(key);
+      localStorage.setItem(HIDDEN_KEY, JSON.stringify([...hidden]));
+      on.delete(key);
+      if (on.size === 0 && allLines().length) on.add(allLines()[0].key);
+      renderChips(); renderChart(); initPicker();
+    }
+    function unhideBuiltin(key) {
+      hidden.delete(key);
+      localStorage.setItem(HIDDEN_KEY, JSON.stringify([...hidden]));
+      on.add(key);
+      renderChips(); renderChart(); initPicker();
+    }
+    function colorOf(key) { return raw[key] ?? CUSTOM_COLORS[customSyms.indexOf(key) % CUSTOM_COLORS.length]; }
+
+    function renderPeriods() {
+      $('#mv-periods').innerHTML = PERIODS.map((p, i) =>
+        `<button type="button" class="chip${i === period ? ' on' : ''}" data-p="${i}">${p.k}</button>`).join('');
+      $('#mv-periods').querySelectorAll('button').forEach((b) => b.addEventListener('click', () => {
+        period = +b.dataset.p; renderPeriods(); renderChart();
+      }));
+    }
+
+    async function initPicker() {
+      try {
+        UNIVERSE = await fetch(`${base}/data/universe.json`).then((r) => r.json());
+      } catch { return; }
+      const taken = new Set(allLines().map((L) => L.key));
+      const hiddenOpts = IDX.lines.filter((L) => hidden.has(L.key))
+        .map((L) => `<option value="builtin:${esc(L.key)}">${esc(L.name)}</option>`).join('');
+      $('#mv-pick').innerHTML = '<option value="">\uFF0B Add a line\u2026</option>' + hiddenOpts + UNIVERSE
+        .filter((u) => !taken.has(u.symbol))
+        .map((u) => `<option value="${esc(u.symbol)}">${esc(u.symbol)} \u2014 ${esc(u.name)}</option>`).join('');
+      $('#mv-pick').addEventListener('change', () => {
+        const sym = $('#mv-pick').value;
+        $('#mv-pick').value = '';
+        if (!sym) return;
+        if (sym.startsWith('builtin:')) unhideBuiltin(sym.slice(8)); else loadCustom(sym, true);
+      });
+    }
+
+    // Pin an instrument's close series onto the chart axis.
+    async function loadCustom(sym, persist) {
+      if (customLines[sym]) return;
+      try {
+        const p = await fetch(`${base}/data/ohlc/${encodeURIComponent(sym)}.json`).then((r) => r.json());
+        const m = new Map((p.ohlc ?? []).map((r2) => [new Date(r2[0]).toISOString().slice(0, 10), r2[4]]));
+        const u = UNIVERSE.find((x) => x.symbol === sym);
+        customLines[sym] = { key: sym, name: (u ? u.name : sym), values: IDX.dates.map((d) => m.get(d) ?? null), custom: true };
+        if (!customSyms.includes(sym)) customSyms.push(sym);
+        if (persist) localStorage.setItem(CUSTOM_KEY, JSON.stringify(customSyms));
+        on.add(sym);
+        renderChips(); renderChart(); initPicker();
+      } catch { /* instrument without history — nothing to draw */ }
+    }
+
+    function removeCustom(sym) {
+      delete customLines[sym];
+      const i = customSyms.indexOf(sym);
+      if (i >= 0) customSyms.splice(i, 1);
+      localStorage.setItem(CUSTOM_KEY, JSON.stringify(customSyms));
+      on.delete(sym);
+      if (on.size === 0) on.add('ALFA');
+      renderChips(); renderChart(); initPicker();
+    }
+
+    function renderChips() {
+      $('#lines').innerHTML = allLines().map((L) =>
+        `<button type="button" class="chip${on.has(L.key) ? ' on' : ''}" data-k="${L.key}" title="${esc(L.name)}" style="${on.has(L.key) ? `background:${colorOf(L.key)};border-color:${colorOf(L.key)};color:#04211d` : ''}">${esc(SHORT[L.key] ?? L.key)} <span data-x="${L.key}" data-cust="${L.custom ? 1 : ''}" style="opacity:.65;margin-left:4px">\u2715</span></button>`
+      ).join('');
+      $('#lines').querySelectorAll('button').forEach((b) => b.addEventListener('click', (e) => {
+        const k = b.dataset.k;
+        if (e.target.dataset && e.target.dataset.x) {
+          if (e.target.dataset.cust) removeCustom(e.target.dataset.x); else hideBuiltin(e.target.dataset.x);
+          return;
+        }
+        if (on.has(k)) on.delete(k); else on.add(k);
+        if (on.size === 0) on.add(k); // never empty
+        renderChips(); renderChart();
+      }));
+    }
+
+    // Slice the last N days of a line and rebase to 100 on the first present
+    // value inside the window — the values ship pre-rebased on the full axis,
+    // and rebasing is proportion-safe, so this re-anchors any window.
+    const isLong = () => !!PERIODS[period].long && !!IDX.long;
+    // On the 10Y axis a line only exists if the long block carries it.
+    function longValues(key) {
+      const l = (IDX.long?.lines ?? []).find((x) => x.key === key);
+      return l ? l.values : null;
+    }
+    function windowed(L) {
+      if (isLong()) {
+        const vals = longValues(L.key);
+        return vals ? { vals, from: 0 } : null;
+      }
+      const days = PERIODS[period].d;
+      const from = days > 0 ? Math.max(0, IDX.dates.length - days) : 0;
+      const vals = L.values.slice(from);
+      const first = vals.find((v) => v != null);
+      return { vals: first == null ? vals : vals.map((v) => (v == null ? null : (v / first) * 100)), from };
+    }
+
+    function renderChart() {
+      const W = 1000, H = 320, PAD = 6;
+      const active = allLines().filter((L) => on.has(L.key));
+      const win = active.map((L) => ({ L, w: windowed(L) })).filter((x) => x.w);
+      const dates = isLong()
+        ? IDX.long.dates
+        : IDX.dates.slice(PERIODS[period].d > 0 ? Math.max(0, IDX.dates.length - PERIODS[period].d) : 0);
+      let lo = Infinity, hi = -Infinity;
+      for (const { w } of win) for (const v of w.vals) { if (v == null) continue; if (v < lo) lo = v; if (v > hi) hi = v; }
+      if (!isFinite(lo)) { lo = 90; hi = 110; }
+      const pad = (hi - lo) * 0.08 || 1; lo -= pad; hi += pad;
+      const n = dates.length;
+      const x = (i) => PAD + (n < 2 ? 0 : i / (n - 1)) * (W - PAD * 2);
+      const y = (v) => H - PAD - ((v - lo) / ((hi - lo) || 1)) * (H - PAD * 2);
+      // gridlines at 25/50/75%
+      $('#mv-grid').innerHTML = [0.25, 0.5, 0.75].map((f) => {
+        const yy = PAD + f * (H - PAD * 2);
+        return `<line x1="0" y1="${yy.toFixed(1)}" x2="${W}" y2="${yy.toFixed(1)}" stroke="var(--border)" stroke-width="1"/>`;
+      }).join('');
+      $('#mv-paths').innerHTML = win.map(({ L, w }) => {
+        let d = '', begun = false;
+        w.vals.forEach((v, i) => { if (v == null) return; d += `${begun ? 'L' : 'M'}${x(i).toFixed(1)},${y(v).toFixed(1)} `; begun = true; });
+        return `<path d="${d}" fill="none" stroke="${colorOf(L.key)}" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>`;
+      }).join('');
+      $('#mv-hi').textContent = hi.toFixed(0);
+      $('#mv-lo').textContent = lo.toFixed(0);
+      // Date axis — 5 evenly spaced ticks across the window.
+      const dts = dates;
+      if (dts.length) {
+        const ticks = 5;
+        $('#mv-xaxis').innerHTML = Array.from({ length: ticks }, (_, k) => {
+          const idx = Math.round((k / (ticks - 1)) * (dts.length - 1));
+          const d = new Date(dts[idx]);
+          const label = isNaN(+d) ? dts[idx] : d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' });
+          return `<span>${label}</span>`;
+        }).join('');
+      }
+      $('#mv-legend').innerHTML = win.map(({ L, w }) => {
+        const last = [...w.vals].reverse().find((v) => v != null);
+        // % over the visible window, not the baked 1-day change — the legend
+        // must answer for what the chart actually shows.
+        const chg = last == null ? null : last - 100;
+        const cls = (chg ?? 0) >= 0 ? 'up' : 'down';
+        return `<span><span style="display:inline-block;width:10px;height:10px;border-radius:2px;background:${colorOf(L.key)};margin-right:6px"></span>` +
+          `<b style="color:var(--text)">${esc(L.name)}</b> ${last != null ? last.toFixed(1) : '\u2014'} · <span class="${cls}">${fmtPct(chg)}</span></span>`;
+      }).join('');
+      $('#mv-note').textContent = `indexed to 100 · ${dates[0]} \u2192 ${dates[dates.length - 1]}`;
+    }
+
+    function renderFeed(feed) {
+      if (!feed.length) { $('#feed').innerHTML = '<p class="dim">No headlines right now.</p>'; return; }
+      $('#feed').innerHTML = feed.slice(0, 40).map((h) =>
+        `<a class="news-item" href="${esc(safeUrl(h.l))}" target="_blank" rel="noopener nofollow">` +
+        `<div class="news-t">${esc(h.t)}</div>` +
+        `<div class="news-m"><span class="pill">${esc(h.symbol)}</span> ${esc(h.s)}${fmtDate(h.d) ? ` · ${fmtDate(h.d)}` : ''}</div></a>`
+      ).join('');
+    }
+
+    function renderLog(log) {
+      $('#changelog').innerHTML = log.map((u) =>
+        `<div class="card" style="margin-bottom:10px">` +
+        `<div style="display:flex;gap:10px;align-items:baseline"><b style="color:var(--text)">${esc(u.title)}</b>` +
+        `<span class="dim" style="font-size:12px">${fmtDate(u.date)}</span></div>` +
+        `<div class="dim" style="font-size:13px;margin-top:4px">${esc(u.note)}</div></div>`
+      ).join('');
+    }
+
+    boot();
+  </script>
+  <script src={`${base}/weekly.js`} defer></script>
+</BaseLayout>

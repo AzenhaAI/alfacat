@@ -1,0 +1,327 @@
+---
+import { themeSummaries } from '../lib/themes';
+import BaseLayout from '../layouts/BaseLayout.astro';
+import universe from '../data/universe.json';
+import meta from '../data/meta.json';
+import earningsData from '../data/earnings.json';
+import { CLASS_LABEL, fmtPrice, fmtPct, fmtCap, dir, sparkPath } from '../lib/format';
+import { CCY_SYM } from '../lib/ccy';
+import { tickerSlug } from '../lib/slug';
+import bulldozer from '../data/bulldozer-economy.json';
+
+const base = import.meta.env.BASE_URL.replace(/\/$/, '');
+
+// Data freshness, stated per row rather than as one verdict over the book.
+//
+// This used to raise "data could be behind" whenever meta.failed was above
+// zero. One symbol out of 1,317 therefore painted the whole site stale — and
+// the warning was wrong in both directions at once: it cried wolf over a 0.08%
+// failure, while most rows legitimately sit a session behind because Tokyo and
+// Frankfurt close before this job runs, which is not staleness at all.
+//
+// So the question asked here is the one that matters: has any instrument
+// stopped updating? Every row carries its own asof, so that is answerable
+// rather than guessable.
+const latestBar = meta.latestBar || universe.reduce((m: string, r: any) => (r.asof > m ? r.asof : m), '');
+const ageDays = latestBar ? Math.floor((Date.now() - Date.parse(latestBar)) / 86400000) : 999;
+const STALE_AFTER = 4; // days behind the newest close before a row is stuck, not merely lagging
+const behind = universe.filter((r: any) => {
+  if (!r.asof || !latestBar) return false;
+  return Math.floor((Date.parse(latestBar) - Date.parse(r.asof)) / 86400000) > STALE_AFTER;
+});
+// The pill is for the book, not for a handful of rows: four delisted names out
+// of 2,640 had painted the whole page "Stale". They are still named below.
+const stale = ageDays > STALE_AFTER;
+const sources = (meta.sources ?? ['Yahoo Finance', 'MOEX ISS']).join(' · ');
+
+// Load last ~40 closes per symbol for sparklines (build-time, from JSON).
+const priceFiles = import.meta.glob('../data/prices/*.json', { eager: true });
+const closesOf = (sym: string): number[] => {
+  const mod: any = priceFiles[`../data/prices/${sym}.json`];
+  const ohlc = mod?.default?.ohlc ?? mod?.ohlc ?? [];
+  return ohlc.slice(-40).map((r: number[]) => r[4]);
+};
+// The client-rendered watchlist draws a sparkline per pinned row. Which rows
+// those are is only known in the browser, so the closes ship as their own
+// cacheable file (public/data/sparks.json) and arrive after first paint —
+// inlining all 1312 put ~400 KB of literal into this page for ~24 visible
+// sparks.
+
+// The client script draws the watchlist tape and table, and reads exactly seven
+// fields. Shipping all 26 put 219 KB of unread ratios, betas and earnings dates
+// into every load of this page — the server-rendered half above still uses the
+// full rows, this is only what crosses into the browser.
+const universeLite = universe.map((u: any) => ({
+  symbol: u.symbol, name: u.name, class: u.class, ccy: u.ccy,
+  price: u.price, chg1d: u.chg1d, chgYTD: u.chgYTD,
+}));
+
+// Russian / MOEX listings are hidden from the default dashboard.
+// Retired rows keep their last real move, which is not today's.
+const shown = universe.filter((u: any) => u.class !== 'moex' && !u.retired);
+const sorted = [...shown].sort((a, b) => b.chg1d - a.chg1d);
+const gainers = sorted.slice(0, 5);
+const losers = sorted.slice(-5).reverse();
+const classes = [...new Set(shown.map((u) => u.class))];
+const anySample = universe.some((u: any) => u.sample);
+
+function row(u: any) {
+  const d = dir(u.chg1d);
+  return { u, d, spark: sparkPath(closesOf(u.symbol), 96, 30) };
+}
+const moverRows = [...gainers, ...losers].map(row);
+
+// Price ticker tape — the day's biggest moves (News page carries the news tape).
+const tape = [...shown].sort((a, b) => Math.abs(b.chg1d) - Math.abs(a.chg1d)).slice(0, 24);
+
+// Soonest upcoming earnings for the dashboard teaser
+const nameOf: Record<string, string> = Object.fromEntries(universe.map((u) => [u.symbol, u.name]));
+const todayStr = new Date().toISOString().slice(0, 10);
+const upcoming = Object.entries(earningsData as Record<string, any>)
+  .filter(([k, v]) => k !== '_fetchedAt' && v?.date && v.date >= todayStr)
+  .map(([symbol, v]) => ({ symbol, name: nameOf[symbol] ?? symbol, date: v.date as string }))
+  .sort((a, b) => a.date.localeCompare(b.date))
+  .slice(0, 5);
+const fmtEarn = (s: string) => new Date(s).toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+// Macro backdrop from BullDozer, the sister statistics site.
+const bdRow = (iso: string) => (bulldozer as any).rows.find((r: any) => r.iso === iso);
+const macro = ([
+  ['USA', 'gdp', 'US GDP, % on year'], ['USA', 'cpi', 'US inflation, %'],
+  ['EA', 'cpi', 'Euro-area inflation, %'], ['CHN', 'gdp', 'China GDP, % on year'],
+] as const).map(([iso, k, label]) => {
+  const c = bdRow(iso)?.[k];
+  return c ? { k: label, v: c.value.toLocaleString('en-US', { minimumFractionDigits: 1, maximumFractionDigits: 1 }), p: c.period, href: '/bulldozer/economy/' } : null;
+}).filter(Boolean) as { k: string; v: string; p: string; href: string }[];
+---
+<BaseLayout active="home" description="Today's movers, a heatmap, the theme baskets and every asset class AlfaCat follows: stocks, ETFs, indices, crypto, FX and commodities, on daily closes.">
+  <div class="tape" aria-hidden="true">
+    <div class="tape-track">
+      {[0, 1].map(() => (
+        <div class="tape-copy">
+          {[...tape, ...tape].map((u) => (
+            <a class="tape-chip" href={`${base}/ticker/${tickerSlug(u.symbol)}/`} tabindex="-1">
+              <span class="tape-sym">{u.symbol}</span>
+              <span class="tape-px">{fmtPrice(u.price, u.ccy)}</span>
+              <span class={dir(u.chg1d)}>{u.chg1d >= 0 ? '▲' : '▼'} {fmtPct(u.chg1d).replace('+', '')}</span>
+            </a>
+          ))}
+        </div>
+      ))}
+    </div>
+  </div>
+  <div class="container">
+    <section class="hero">
+      <h1>Hunting <span class="hl">Alpha</span> Every Day.</h1>
+    </section>
+
+    <main>
+      {anySample ? (
+        <p class="notice" style="margin-bottom:24px"><b>Sample data.</b> Prices below are generated placeholders. Run <code class="mono">npm run fetch:eod</code> to replace them with real end-of-day data.</p>
+      ) : (
+        <p class="notice" style="margin-bottom:24px;display:flex;flex-wrap:wrap;gap:8px;align-items:center">
+          {stale && <span class="pill down">Stale</span>}
+          <span>
+              <b>End-of-day data</b> as of {latestBar}. Source: {sources}.<br />Closes only, no live quotes: each session appears here the following morning.
+              {ageDays > STALE_AFTER
+                ? ` Nothing has updated for ${ageDays} days — the nightly refresh has stopped.`
+                : behind.length > 0
+                  ? behind.length === 1
+                    ? ` 1 instrument has not updated since ${behind[0].asof}.`
+                    : ` ${behind.length} instruments are behind, last updated between ${behind.map((r: any) => r.asof).sort()[0]} and ${behind.map((r: any) => r.asof).sort().at(-1)}.`
+                  : ''}
+            </span>
+        </p>
+      )}
+
+      <section>
+        <div class="grid cols-4">
+          <div class="stat"><div class="k">Instruments</div><div class="v" id="s-count">{universe.length.toLocaleString('en-US')}</div></div>
+          <div class="stat"><div class="k">Asset classes</div><div class="v">{classes.length}</div></div>
+          <div class="stat"><div class="k">Best today</div><div class="v up">{fmtPct(gainers[0].chg1d)}</div></div>
+          <div class="stat"><div class="k">Worst today</div><div class="v down">{fmtPct(losers[0].chg1d)}</div></div>
+        </div>
+      </section>
+
+      {macro.length > 0 && (
+        <section>
+          <div class="sec-head"><h2>Macro backdrop</h2><a href="/bulldozer/economy/">Economy this week on BullDozer →</a></div>
+          <div class="grid cols-4">
+            {macro.map((m) => (
+              <a class="stat" style="text-decoration:none" href={m.href}><div class="k">{m.k}</div><div class="v">{m.v}</div><div class="dim" style="font-size:11px">{m.p}</div></a>
+            ))}
+          </div>
+          <p class="dim" style="font-size:12px">GDP, prices, jobs and rates for 43 economies, every figure with its period and open source — on <a href="/bulldozer/">BullDozer</a>, our sister statistics site.</p>
+        </section>
+      )}
+
+      <section>
+        <div id="recent-mount"></div>
+        <div class="sec-head"><h2>My watchlist</h2><a href={`${base}/screener/`}>Add instruments →</a></div>
+        <div id="wl-mount"><div class="skel-rows" data-skel-for="#wl-mount"><div class="skel"></div><div class="skel"></div><div class="skel"></div></div></div>
+      </section>
+
+      <section>
+        <div class="sec-head">
+          <h2>Today’s movers</h2>
+          {/* List | Heatmap, as the app's Markets tab: the heatmap is the day's
+              shape at a glance, the largest USD listings by market cap. */}
+          <div class="seg" role="group" aria-label="View">
+            <button type="button" class="on" data-view="list">List</button>
+            <button type="button" data-view="heat">Heatmap</button>
+            <a href={`${base}/screener/`} style="margin-left:10px">Open screener →</a>
+          </div>
+        </div>
+        <div id="heat-wrap" hidden>
+          <div id="heat-mount" class="heat" data-base={base}></div>
+          <p class="dim" style="font-size:12px;margin:8px 0 0">Area is market cap, colour is the day's move. The 240 largest USD listings; tap a tile for the ticker.</p>
+        </div>
+        <div class="tbl-wrap" id="movers-wrap">
+          <table>
+            <thead><tr><th></th><th>Symbol</th><th>Class</th><th>Price</th><th>1D</th><th>YTD</th><th>40D</th></tr></thead>
+            <tbody>
+              {moverRows.map(({ u, d, spark }) => (
+                <tr>
+                  <td><button class="star" data-wl={u.symbol} aria-label="Add to watchlist" title="Watchlist">☆</button></td>
+                  <td>
+                    <a href={`${base}/ticker/${tickerSlug(u.symbol)}/`}><span class="sym">{u.symbol}</span></a>
+                    <div class="nm">{u.name}</div>
+                  </td>
+                  <td><span class="pill">{CLASS_LABEL[u.class]}</span></td>
+                  <td class="num">{fmtPrice(u.price, u.ccy)}</td>
+                  <td class={`num ${d}`}>{fmtPct(u.chg1d)}</td>
+                  <td class={`num ${dir(u.chgYTD)}`}>{fmtPct(u.chgYTD)}</td>
+                  <td>
+                    <svg class="spark" width="96" height="30" viewBox="0 0 96 30" fill="none">
+                      <path d={spark} stroke={`var(--${d})`} stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round" />
+                    </svg>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      {upcoming.length > 0 && (
+        <section>
+          <div class="sec-head"><h2>Upcoming earnings</h2><a href={`${base}/calendar/`}>Full calendar →</a></div>
+          <div class="grid cols-3">
+            {upcoming.map((e) => (
+              <a class="card link" href={`${base}/ticker/${tickerSlug(e.symbol)}/`}>
+                <h3>{e.symbol} <span class="dim" style="font-size:13px;font-weight:500">{fmtEarn(e.date)}</span></h3>
+                <div class="meta">{e.name}</div>
+              </a>
+            ))}
+          </div>
+        </section>
+      )}
+
+      <section>
+        <div class="sec-head"><h2>Themes</h2><span class="dim">equal-weight baskets</span></div>
+        <div class="grid cols-3">
+          {themeSummaries().map((t) => (
+            <a class="card link" href={`${base}/themes/${t.theme}/`}>
+              <h3>{t.title} <span class={dir(t.dayChg)} style="float:right;font-size:15px">{fmtPct(t.dayChg == null ? null : +t.dayChg.toFixed(2))}</span></h3>
+              <div class="meta">{t.count} names · {t.aboveMa50} above their 50-day average</div>
+            </a>
+          ))}
+        </div>
+      </section>
+
+      <section>
+        <div class="sec-head"><h2>By asset class</h2></div>
+        <div class="grid cols-3">
+          {classes.map((c) => {
+            const members = shown.filter((u) => u.class === c);
+            const avg = members.reduce((s, m) => s + m.chg1d, 0) / members.length;
+            return (
+              <a class="card link" href={`${base}/screener/?class=${c}`}>
+                <h3>{CLASS_LABEL[c]}</h3>
+                <div class="meta">{members.length} instruments · avg 1D <span class={dir(avg)}>{fmtPct(+avg.toFixed(2))}</span></div>
+              </a>
+            );
+          })}
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <script src={`${base}/heatmap.js`} defer></script>
+  <script is:inline>
+    (function () {
+      // Scoped to the page: the drawer's theme switcher is a .seg too, and comes
+      // first in the document, so a bare '.seg' wired the toggle to it.
+      var seg = document.querySelector('main .seg'); if (!seg) return;
+      seg.addEventListener('click', function (e) {
+        var b = e.target.closest('[data-view]'); if (!b) return;
+        seg.querySelectorAll('[data-view]').forEach(function (x) { x.classList.toggle('on', x === b); });
+        var heat = b.dataset.view === 'heat';
+        document.getElementById('heat-wrap').hidden = !heat;
+        document.getElementById('movers-wrap').hidden = heat;
+        if (heat) { var go = function () { window.HEAT ? window.HEAT.show() : setTimeout(go, 80); }; go(); }
+      });
+      // The drawer's Heatmap row lands here with ?view=heat.
+      if (new URLSearchParams(location.search).get('view') === 'heat') {
+        var hb = seg.querySelector('[data-view="heat"]');
+        if (hb) { hb.click(); hb.closest('section').scrollIntoView({ block: 'start' }); }
+      }
+    })();
+  </script>
+  <script define:vars={{ universe: universeLite, base, CLASS_LABEL, CCY_SYM }}>
+    // define:vars serialises values, not functions — keep the transform local.
+    const tickerSlug = (s) => s.replace(/\./g, '_');
+    // Sparklines are cosmetic, so they must never hold up the table: the rows
+    // paint immediately with an empty path and fill in when the file lands.
+    let sparks = {};
+    fetch(`${base}/data/sparks.json`)
+      .then((r) => (r.ok ? r.json() : {}))
+      .then((j) => { sparks = j; if (typeof render === 'function') render(); })
+      .catch(() => {});
+    const byId = Object.fromEntries(universe.map((u) => [u.symbol, u]));
+    const sym = CCY_SYM; // shared table — see src/lib/ccy.ts
+    const price = (v, c) => v == null || !isFinite(v) ? '—'
+      : (sym[c] ?? (c ? c + ' ' : '')) + v.toLocaleString('en-US', { maximumFractionDigits: v < 5 ? 4 : v < 1000 ? 2 : 0 });
+    const pct = (v) => v == null ? '—' : (v > 0 ? '+' : '') + v.toFixed(2) + '%';
+    const dir = (v) => v == null || Math.abs(v) < 0.005 ? 'flat' : v > 0 ? 'up' : 'down';
+    function spark(vals) {
+      if (!vals || vals.length < 2) return '';
+      const min = Math.min(...vals), max = Math.max(...vals), span = (max - min) || 1;
+      const step = 92 / (vals.length - 1);
+      return vals.map((v, i) => `${i ? 'L' : 'M'}${(2 + i * step).toFixed(1)},${(28 - ((v - min) / span) * 26).toFixed(1)}`).join(' ');
+    }
+    function render() {
+      const list = window.WL.get().map((s) => byId[s]).filter(Boolean);
+      const mount = document.getElementById('wl-mount');
+      if (!list.length) {
+        mount.innerHTML = `<div class="wl-empty">No pinned instruments yet. Tap the ☆ star in the <a href="${base}/screener/">Screener</a> (or on any ticker page) to pin it here — it stays across visits.</div>`;
+        return;
+      }
+      mount.innerHTML = `<div class="tbl-wrap"><table>
+        <thead><tr><th></th><th>Symbol</th><th>Class</th><th>Price</th><th>1D</th><th>YTD</th><th>40D</th></tr></thead>
+        <tbody>${list.map((u) => { const d = dir(u.chg1d); return `<tr>
+          <td>${window.WL.star(u.symbol)}</td>
+          <td><a href="${base}/ticker/${tickerSlug(u.symbol)}/"><span class="sym">${u.symbol}</span></a><div class="nm">${u.name}</div></td>
+          <td><span class="pill">${CLASS_LABEL[u.class]}</span></td>
+          <td class="num">${price(u.price, u.ccy)}</td>
+          <td class="num ${d}">${pct(u.chg1d)}</td>
+          <td class="num ${dir(u.chgYTD)}">${pct(u.chgYTD)}</td>
+          <td><svg class="spark" width="96" height="30" viewBox="0 0 96 30" fill="none"><path d="${spark(sparks[u.symbol] || [])}" stroke="var(--${d})" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/></svg></td>
+        </tr>`; }).join('')}</tbody></table></div>`;
+    }
+    render();
+    document.addEventListener('wl-change', render);
+    // The last tickers opened, as chips: a way back without a search.
+    (function () {
+      let r = []; try { r = JSON.parse(localStorage.getItem('ac-recent')) || []; } catch (e) {}
+      const items = r.map((s) => byId[s]).filter(Boolean).slice(0, 6);
+      const mount = document.getElementById('recent-mount');
+      if (!mount || !items.length) return;
+      mount.innerHTML = '<div class="recent-row"><span class="k">Recent</span>' + items.map((u) =>
+        `<a class="chip" href="${base}/ticker/${tickerSlug(u.symbol)}/"><b>${u.symbol}</b><span class="${dir(u.chg1d)}">${pct(u.chg1d)}</span></a>`).join('') + '</div>';
+    })();
+    // Reflect existing pins on the movers table stars.
+    window.WL.get().forEach((s) => {
+      document.querySelectorAll(`.star[data-wl="${s}"]`).forEach((b) => { b.classList.add('on'); b.textContent = '★'; });
+    });
+  </script>
+</BaseLayout>

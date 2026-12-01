@@ -1,0 +1,158 @@
+---
+import BaseLayout from '../layouts/BaseLayout.astro';
+import universe from '../data/universe.json';
+import { CLASS_LABEL } from '../lib/format';
+import { tickerSlug } from '../lib/slug';
+const base = import.meta.env.BASE_URL.replace(/\/$/, '');
+const picker = universe.map((u) => ({ symbol: u.symbol, name: u.name, class: u.class }));
+---
+<BaseLayout active="compare" title="Compare" description="Overlay instruments on one chart rebased to 100 at the start of the period, to compare percentage performance rather than price, from one month to a year.">
+  <div class="container">
+    <main>
+      <div class="sec-head"><h1>Compare</h1><span class="dim" id="sub"></span></div>
+      <p class="dim" style="margin-top:-8px">Overlay instruments on one chart, rebased to 100 at the start of the period — you compare % performance, not absolute price.</p>
+
+      <div class="cmp-add">
+        {/* A native select over 1315 rows works and cannot be used: its
+            type-ahead only matches the start of the label, so finding Toyota
+            means scrolling. An input bound to a datalist filters on any
+            substring of symbol or name, with no script. */}
+        <input id="pick" list="pick-list" placeholder="Symbol or name — e.g. AAPL, Toyota, gold" autocomplete="off" />
+        <datalist id="pick-list">{picker.map((p) => <option value={p.symbol}>{p.name}</option>)}</datalist>
+        <button type="button" class="chip" id="add">＋ Add</button>
+        <div class="period-btns" id="periods" style="margin-left:auto">
+          <button type="button" data-p="1M">1M</button>
+          <button type="button" data-p="3M">3M</button>
+          <button type="button" data-p="6M">6M</button>
+          <button type="button" data-p="YTD">YTD</button>
+          <button type="button" data-p="1Y" class="on">1Y</button>
+        </div>
+      </div>
+
+      <div class="chip-row" id="chips" style="margin:12px 0"></div>
+
+      <div class="chart-box">
+        <div class="chart-wrap" style="position:relative">
+          <svg class="chart-price" id="svg" preserveAspectRatio="none" viewBox="0 0 1000 320" style="height:320px"></svg>
+          <div class="ylab" id="yhi" style="top:2px"></div>
+          <div class="ylab" id="ylo" style="bottom:2px"></div>
+        </div>
+        <div class="cmp-x" id="xax"></div>
+      </div>
+
+      <div class="cmp-legend" id="legend"></div>
+      <p class="dim" style="font-size:12px;margin-top:6px">Rebased to 100 at period start · dashed line = 100 baseline · EOD data.</p>
+    </main>
+  </div>
+
+  <script define:vars={{ picker, base  }}>
+    // define:vars serialises values, not functions — keep the transform local.
+    const tickerSlug = (s) => s.replace(/\./g, '_');
+    const PAL = ['#2dd4bf', '#f59e0b', '#60a5fa', '#f472b6', '#a78bfa', '#f87171'];
+    const names = Object.fromEntries(picker.map((p) => [p.symbol, p.name]));
+    const $ = (s) => document.querySelector(s);
+    const W = 1000, H = 320, PAD = 8;
+    const cache = {};
+    let period = '1Y';
+    // Initial selection from ?symbols= or a sensible default
+    const urlSyms = new URL(location.href).searchParams.get('symbols');
+    let symbols = (urlSyms ? urlSyms.split(',') : ['SPY', 'QQQ', 'BTC']).filter((s) => names[s]).slice(0, 6);
+
+    async function load(sym) {
+      if (cache[sym]) return cache[sym];
+      try { cache[sym] = await (await fetch(`${base}/series/${sym}.json`)).json(); } catch { cache[sym] = { d: [], c: [] }; }
+      return cache[sym];
+    }
+    const startIdx = (dates, from) => { for (let i = 0; i < dates.length; i++) if (Date.parse(dates[i]) >= from) return i; return dates.length - 1; };
+
+    function renderChips() {
+      $('#chips').innerHTML = symbols.map((s, i) =>
+        `<button class="chip on" data-rm="${s}" style="border-color:${PAL[i % PAL.length]}"><span style="color:${PAL[i % PAL.length]}">●</span> ${s} ✕</button>`).join('')
+        || '<span class="dim" style="font-size:13px">Add instruments to compare.</span>';
+    }
+
+    async function render() {
+      renderChips();
+      $('#sub').textContent = symbols.length ? `${symbols.length} instrument${symbols.length > 1 ? 's' : ''}` : '';
+      await Promise.all(symbols.map(load));
+      const series = symbols.map((s) => ({ s, ...cache[s] })).filter((x) => x.c && x.c.length);
+      if (!series.length) { $('#svg').innerHTML = ''; $('#xax').innerHTML = ''; $('#legend').innerHTML = ''; $('#yhi').textContent = ''; $('#ylo').textContent = ''; return; }
+
+      const lastMs = Math.max(...series.map((x) => Date.parse(x.d[x.d.length - 1])));
+      let from;
+      if (period === '1M') from = lastMs - 30 * 864e5;
+      else if (period === '3M') from = lastMs - 91 * 864e5;
+      else if (period === '6M') from = lastMs - 182 * 864e5;
+      else if (period === 'YTD') from = Date.UTC(new Date(lastMs).getUTCFullYear(), 0, 1);
+      else from = -Infinity;
+
+      // Rebase each series to 100 at its first visible point
+      const lines = series.map((x) => {
+        const si = startIdx(x.d, from);
+        const base0 = x.c[si] || 1;
+        const pts = [];
+        for (let i = si; i < x.c.length; i++) pts.push([Date.parse(x.d[i]), (x.c[i] / base0) * 100]);
+        return { s: x.s, pts };
+      });
+      const allMs = lines.flatMap((l) => l.pts.map((p) => p[0]));
+      const allV = lines.flatMap((l) => l.pts.map((p) => p[1])).concat([100]);
+      const minMs = Math.min(...allMs), maxMs = Math.max(...allMs);
+      let minV = Math.min(...allV), maxV = Math.max(...allV);
+      const padV = (maxV - minV) * 0.06 || 1; minV -= padV; maxV += padV;
+      const xAt = (ms) => PAD + (maxMs === minMs ? 0 : (ms - minMs) / (maxMs - minMs)) * (W - PAD * 2);
+      const yAt = (v) => H - PAD - ((v - minV) / (maxV - minV || 1)) * (H - PAD * 2);
+
+      const baseY = yAt(100);
+      let svg = `<line x1="0" y1="${baseY.toFixed(1)}" x2="${W}" y2="${baseY.toFixed(1)}" stroke="var(--text-dim)" stroke-width="1" stroke-dasharray="4 4" opacity="0.5"/>`;
+      lines.forEach((l, i) => {
+        const d = l.pts.map((p, j) => `${j ? 'L' : 'M'}${xAt(p[0]).toFixed(1)},${yAt(p[1]).toFixed(1)}`).join(' ');
+        svg += `<path d="${d}" fill="none" stroke="${PAL[i % PAL.length]}" stroke-width="2" stroke-linejoin="round"/>`;
+      });
+      $('#svg').innerHTML = svg;
+      $('#yhi').textContent = maxV.toFixed(0); $('#ylo').textContent = minV.toFixed(0);
+      // Dates under the chart: day and month over a short window, month and
+      // year once it spans more than half a year.
+      const long = maxMs - minMs > 182 * 864e5;
+      const fmtX = (ms) => {
+        const d = new Date(ms), mon = d.toLocaleDateString('en-US', { month: 'short', timeZone: 'UTC' });
+        return long ? `${mon} \u2019${String(d.getUTCFullYear()).slice(2)}` : `${mon} ${d.getUTCDate()}`;
+      };
+      $('#xax').innerHTML = [0, 0.25, 0.5, 0.75, 1].map((f) => `<span>${fmtX(minMs + f * (maxMs - minMs))}</span>`).join('');
+
+      $('#legend').innerHTML = lines.map((l, i) => {
+        const chg = l.pts.length ? l.pts[l.pts.length - 1][1] - 100 : 0;
+        const cls = chg >= 0 ? 'up' : 'down';
+        return `<a class="cmp-leg" href="${base}/ticker/${tickerSlug(l.s)}/"><span style="color:${PAL[i % PAL.length]}">●</span> <b>${l.s}</b> <span class="dim">${names[l.s]}</span> <span class="${cls}" style="margin-left:auto;font-family:var(--mono)">${chg >= 0 ? '+' : ''}${chg.toFixed(1)}%</span></a>`;
+      }).join('');
+    }
+
+    $('#add').addEventListener('click', () => {
+      // The field is free text now, so accept a symbol, a name, or a
+      // "SYM — Name" paste, and say so when none of them match.
+      const typed = $('#pick').value.trim();
+      const hit = picker.find((p) => p.symbol.toLowerCase() === typed.toLowerCase())
+        ?? picker.find((p) => `${p.symbol} — ${p.name}`.toLowerCase() === typed.toLowerCase())
+        ?? picker.find((p) => p.name.toLowerCase() === typed.toLowerCase());
+      if (!hit) { $('#pick').setCustomValidity('No instrument matches that'); $('#pick').reportValidity(); return; }
+      $('#pick').setCustomValidity('');
+      const s = hit.symbol;
+      if (s && !symbols.includes(s) && symbols.length < 6) { symbols.push(s); render(); }
+    });
+    document.addEventListener('click', (e) => {
+      const b = e.target.closest('[data-rm]');
+      if (b) { symbols = symbols.filter((x) => x !== b.dataset.rm); render(); }
+    });
+    $('#periods').querySelectorAll('button').forEach((b) => b.addEventListener('click', () => {
+      period = b.dataset.p;
+      $('#periods').querySelectorAll('button').forEach((x) => x.classList.toggle('on', x === b));
+      render();
+    }));
+    render();
+  </script>
+</BaseLayout>
+
+<style>
+  .cmp-x { display: flex; justify-content: space-between; padding: 4px 4px 0; color: var(--text-dim); font: 11px var(--mono); }
+  /* The spans come from innerHTML, so they carry no scope attribute. */
+  @media (max-width: 520px) { .cmp-x :global(span:nth-child(even)) { display: none; } }
+</style>

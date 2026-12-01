@@ -1,0 +1,186 @@
+---
+import BaseLayout from '../layouts/BaseLayout.astro';
+import universe from '../data/universe.json';
+import meta from '../data/meta.json';
+import { CLASS_LABEL } from '../lib/format';
+import { CCY_SYM } from '../lib/ccy';
+import { tickerSlug } from '../lib/slug';
+const base = import.meta.env.BASE_URL.replace(/\/$/, '');
+// Everything the client needs: symbol, name, class, currency, current price.
+const picker = universe.map((u) => ({ symbol: u.symbol, name: u.name, class: u.class, ccy: u.ccy, price: u.price }));
+// USD conversion per currency, derived from our own FX rows + the CBR-style
+// USDRUB reference in meta.json — lets RUB (MOEX) positions join the grand total.
+const px = (s: string) => (universe.find((u) => u.symbol === s) as any)?.price ?? null;
+const inv = (v: number | null) => (v ? +(1 / v).toPrecision(8) : null);
+const toUSD: Record<string, number | null> = {
+  USD: 1,
+  EUR: px('EURUSD'), GBP: px('GBPUSD'),
+  JPY: inv(px('USDJPY')), CAD: inv(px('USDCAD')), CHF: inv(px('USDCHF')), CNY: inv(px('USDCNY')),
+  AUD: px('AUDUSD'), HKD: inv(px('USDHKD')), INR: inv(px('USDINR')), SEK: inv(px('USDSEK')),
+  KRW: inv((meta as any).fxRef?.KRW ?? null), SGD: inv((meta as any).fxRef?.SGD ?? null),
+  RUB: inv((meta as any).usdRub),
+};
+const usdRub = (meta as any).usdRub ?? null;
+---
+<BaseLayout active="portfolio" title="Portfolio" description="Track holdings, average cost and profit or loss at the latest close. The portfolio is stored only in your browser; nothing leaves the device. Not advice.">
+  <div class="container">
+    <main>
+      <div class="sec-head"><h1>Portfolio</h1><span class="dim" id="pf-note"></span></div>
+      <p class="dim" style="margin-top:-8px">Track holdings, average cost and P&amp;L at the latest close. Stored only in your browser — nothing leaves the device. Not advice.</p>
+
+      <div class="card" style="margin:16px 0">
+        <h3 style="margin-top:0">Add / update position</h3>
+        <div class="controls" style="align-items:flex-end">
+          <label>Instrument<select id="pk"></select></label>
+          <label>Quantity<input type="number" id="qty" step="any" min="0" placeholder="10" style="width:120px" /></label>
+          <label>Avg cost (price paid)<input type="number" id="cost" step="any" min="0" placeholder="0" style="width:140px" /></label>
+          <label class="switch ru-only" style="align-self:center;margin-top:14px" title="Blocked / frozen shares (e.g. RU stocks frozen abroad, or foreign stocks stuck in RU custody)"><input type="checkbox" id="frz" /><span class="track"></span>Frozen</label>
+          <button class="wl-add" id="add-btn" type="button" style="height:38px">Add position</button>
+        </div>
+      </div>
+
+      <div class="grid cols-3 stats" id="totals" hidden>
+        <div class="stat"><div class="k" id="t-grand-k">Grand total (USD)</div><div class="v" id="t-grand">—</div></div>
+        <div class="stat"><div class="k">Total P&amp;L</div><div class="v" id="t-pnl">—</div></div>
+        <div class="stat"><div class="k">Positions</div><div class="v" id="t-n">0</div></div>
+        <div class="stat"><div class="k">Foreign — liquid</div><div class="v" id="t-liq">—</div></div>
+        <div class="stat ru-only"><div class="k">Foreign — frozen in RU ❄</div><div class="v" id="t-frz">—</div></div>
+        <div class="stat ru-only"><div class="k">Russian (MOEX) → $</div><div class="v" id="t-ru">—</div></div>
+      </div>
+      <p class="dim" id="fx-note" hidden style="font-size:12px;margin-top:8px"></p>
+
+      <div id="pf-mount" style="margin-top:16px"></div>
+
+      <section id="alloc-sec" hidden style="margin-top:26px">
+        <div class="sec-head"><h2>Allocation by class</h2><span class="dim">all buckets, USD-converted</span></div>
+        <div id="alloc"></div>
+      </section>
+    </main>
+  </div>
+
+  <script define:vars={{ picker, base, CLASS_LABEL, toUSD, usdRub, CCY_SYM  }}>
+    // define:vars serialises values, not functions — keep the transform local.
+    const tickerSlug = (s) => s.replace(/\./g, '_');
+    const $ = (s) => document.querySelector(s);
+    const byId = Object.fromEntries(picker.map((p) => [p.symbol, p]));
+    const sym = CCY_SYM; // shared table — see src/lib/ccy.ts
+    const money = (v, c) => v == null || !isFinite(v) ? '—'
+      : (sym[c] ?? (c ? c + ' ' : '')) + Math.abs(v).toLocaleString('en-US', { maximumFractionDigits: Math.abs(v) < 5 ? 4 : 2 });
+    const signed = (v, c) => (v < 0 ? '−' : '+') + money(v, c);
+    const pct = (v) => (v > 0 ? '+' : '') + v.toFixed(2) + '%';
+    const dir = (v) => Math.abs(v) < 0.005 ? 'flat' : v > 0 ? 'up' : 'down';
+
+    // Populate picker; prefill avg cost with current price on select.
+    $('#pk').innerHTML = picker.map((p) => `<option value="${p.symbol}">${p.symbol} — ${p.name}</option>`).join('');
+    const prefill = () => { const p = byId[$('#pk').value]; if (!$('#cost').value) $('#cost').value = p.price; };
+    $('#pk').addEventListener('change', () => { $('#cost').value = byId[$('#pk').value].price; });
+    prefill();
+
+    $('#add-btn').addEventListener('click', () => {
+      const s = $('#pk').value, q = +$('#qty').value, c = +$('#cost').value;
+      if (!(q > 0) || !(c > 0)) { $('#qty').focus(); return; }
+      window.PF.set(s, q, c, $('#frz').checked);
+      $('#qty').value = ''; $('#frz').checked = false;
+    });
+
+    // Everything is priced via USD, so the rate into the display currency is
+    // (X→USD) ÷ (display→USD). A currency with no rate stays null and its
+    // position is skipped from the totals rather than counted at face value.
+    const dispCcy = () => (window.CCY ? window.CCY.get() : 'USD');
+    const dispSym = () => (window.CCY ? window.CCY.symbol[dispCcy()] : '$') || '';
+    function rateInto(ccy) {
+      const from = toUSD[ccy] ?? null;
+      const into = toUSD[dispCcy()] ?? null;
+      return from == null || !into ? null : from / into;
+    }
+
+    function render() {
+      const pf = window.PF.get();
+      const syms = Object.keys(pf);
+      $('#pf-note').textContent = syms.length ? `${syms.length} position${syms.length > 1 ? 's' : ''}` : '';
+      const mount = $('#pf-mount');
+      if (!syms.length) {
+        $('#totals').hidden = true; $('#alloc-sec').hidden = true;
+        mount.innerHTML = `<div class="wl-empty">No positions yet. Add one above — enter how many units you hold and your average price. It stays on this device.</div>`;
+        return;
+      }
+      // Three buckets, everything converted to USD for the grand total:
+      //   liq  — foreign, liquid;  frzn — foreign but frozen in RU custody (❄);
+      //   ru   — Russian/MOEX (RUB → $ at the reference rate).
+      const B = { liq: { v: 0, b: 0 }, frzn: { v: 0, b: 0 }, ru: { v: 0, b: 0 } };
+      let nFrz = 0, unconv = 0;
+      const rows = syms.map((s) => {
+        const p = byId[s]; if (!p) return null;
+        const { qty, cost, frozen } = pf[s];
+        const value = qty * p.price, basis = qty * cost, pnl = value - basis, pnlPct = basis ? (pnl / basis) * 100 : 0;
+        const rate = rateInto(p.ccy);
+        const vUSD = rate != null ? value * rate : null;
+        const bUSD = rate != null ? basis * rate : null;
+        const bucket = p.class === 'moex' ? 'ru' : (frozen ? 'frzn' : 'liq');
+        if (frozen) nFrz++;
+        if (vUSD != null) { B[bucket].v += vUSD; B[bucket].b += bUSD; } else unconv++;
+        return { p, qty, cost, frozen: !!frozen, value, basis, pnl, pnlPct, vUSD, bucket };
+      }).filter(Boolean);
+
+      const usdShort = (v) => dispSym() + v.toLocaleString('en-US', { maximumFractionDigits: 0 });
+      const grandV = B.liq.v + B.frzn.v + B.ru.v;
+      const grandB = B.liq.b + B.frzn.b + B.ru.b;
+      for (const r of rows) r.weight = (r.vUSD != null && grandV) ? (r.vUSD / grandV) * 100 : null;
+      rows.sort((a, b) => (b.vUSD ?? 0) - (a.vUSD ?? 0));
+
+      mount.innerHTML = `<div class="tbl-wrap"><table>
+        <thead><tr><th>Symbol</th><th>Qty</th><th>Avg cost</th><th>Price</th><th>Value</th><th>P&L</th><th>P&L %</th><th>Weight</th><th></th></tr></thead>
+        <tbody>${rows.map((r) => `<tr>
+          <td><a href="${base}/ticker/${tickerSlug(r.p.symbol)}/"><span class="sym">${r.p.symbol}</span></a>${r.frozen ? ' <span class="pill down" title="Frozen — click ❄ to unfreeze">❄ frozen</span>' : ''}<div class="nm">${CLASS_LABEL[r.p.class]}</div></td>
+          <td class="num">${r.qty.toLocaleString('en-US', { maximumFractionDigits: 4 })}</td>
+          <td class="num">${money(r.cost, r.p.ccy)}</td>
+          <td class="num">${money(r.p.price, r.p.ccy)}</td>
+          <td class="num">${money(r.value, r.p.ccy)}${r.p.ccy !== dispCcy() && r.vUSD != null ? `<div class="nm">≈ ${usdShort(r.vUSD)}</div>` : ''}</td>
+          <td class="num ${dir(r.pnl)}">${signed(r.pnl, r.p.ccy)}</td>
+          <td class="num ${dir(r.pnl)}">${pct(r.pnlPct)}</td>
+          <td class="num">${r.weight == null ? '—' : r.weight.toFixed(1) + '%'}</td>
+          <td style="white-space:nowrap"><button class="star" data-pffrz="${r.p.symbol}" title="${r.frozen ? 'Unfreeze' : 'Mark frozen'}" aria-label="Toggle frozen">❄</button><button class="star" data-pf="${r.p.symbol}" title="Remove" aria-label="Remove position">✕</button></td>
+        </tr>`).join('')}</tbody></table></div>`;
+
+      const usd0 = (v) => dispSym() + v.toLocaleString('en-US', { maximumFractionDigits: 0 });
+      const tPnl = grandV - grandB, tPnlPct = grandB ? (tPnl / grandB) * 100 : 0;
+      $('#totals').hidden = false;
+      $('#t-n').textContent = syms.length + (nFrz ? ` (${nFrz} ❄)` : '');
+      $('#t-grand-k').textContent = `Grand total (${dispCcy()})`;
+      $('#t-grand').textContent = usd0(grandV);
+      $('#t-pnl').innerHTML = `<span class="${dir(tPnl)}">${(tPnl < 0 ? '−' : '+') + usd0(Math.abs(tPnl))} <span style="font-size:15px">(${pct(tPnlPct)})</span></span>`;
+      $('#t-liq').textContent = usd0(B.liq.v);
+      $('#t-frz').textContent = B.frzn.v ? usd0(B.frzn.v) : '—';
+      $('#t-ru').textContent = B.ru.v ? usd0(B.ru.v) : '—';
+      const fxn = $('#fx-note');
+      fxn.hidden = false;
+      fxn.textContent = `Grand total = liquid + frozen + Russian, all in ${dispCcy()}.` +
+        (usdRub ? ` RUB converted at the USDRUB reference rate ${usdRub}.` : '') +
+        (unconv ? ` ${unconv} position(s) skipped — no FX rate.` : '') +
+        ` Frozen ❄ counts toward the total but is not sellable today.`;
+
+      // Allocation by class — every bucket, USD-converted.
+      const byClass = {};
+      for (const r of rows) { if (r.vUSD != null) byClass[r.p.class] = (byClass[r.p.class] || 0) + r.vUSD; }
+      const entries = Object.entries(byClass).sort((a, b) => b[1] - a[1]);
+      $('#alloc-sec').hidden = !entries.length;
+      $('#alloc').innerHTML = entries.map(([cls, v]) => {
+        const w = (v / grandV) * 100;
+        return `<div style="margin:8px 0">
+          <div style="display:flex;justify-content:space-between;font-size:13px;margin-bottom:4px"><span>${CLASS_LABEL[cls]}</span><span class="mono">${w.toFixed(1)}%</span></div>
+          <div style="height:10px;border-radius:999px;background:var(--bg-elev);overflow:hidden"><div style="height:100%;width:${w}%;background:var(--accent)"></div></div>
+        </div>`;
+      }).join('');
+    }
+
+    document.addEventListener('click', (e) => {
+      const f = e.target.closest('[data-pffrz]');
+      if (f) { e.preventDefault(); window.PF.toggleFrozen(f.dataset.pffrz); return; }
+      const b = e.target.closest('[data-pf]');
+      if (b) { e.preventDefault(); window.PF.remove(b.dataset.pf); }
+    });
+    document.addEventListener('pf-change', render);
+    document.addEventListener('ccy-change', render);
+    render();
+  </script>
+</BaseLayout>

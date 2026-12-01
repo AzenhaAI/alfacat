@@ -1,0 +1,59 @@
+---
+// Every instrument in the book as a plain link, grouped the way the Screener
+// groups them. The ticker pages are in the sitemap, but the Screener builds
+// its table in the browser, so a crawler following links found only the ~114
+// on Markets and counted the rest as orphans (Ahrefs, Oct 2026). This page is
+// the static route to all of them, linked from every page's footer.
+import BaseLayout from '../layouts/BaseLayout.astro';
+import universe from '../data/universe.json';
+import { CLASS_LABEL } from '../lib/format';
+import { tickerSlug } from '../lib/slug';
+const base = import.meta.env.BASE_URL.replace(/\/$/, '');
+
+const ORDER = ['us-stock', 'etf', 'ca-stock', 'eu-stock', 'asia-stock', 'index', 'commodity', 'fx', 'crypto', 'moex'];
+const HEAD: Record<string, string> = {
+  'us-stock': 'US stocks', etf: 'ETFs', 'ca-stock': 'Canada', 'eu-stock': 'Europe', 'asia-stock': 'Asia',
+  index: 'World indexes', commodity: 'Commodities', fx: 'Currencies', crypto: 'Crypto', moex: 'Russia (MOEX)',
+};
+const groups = ORDER
+  .map((c) => ({
+    key: c,
+    title: HEAD[c] ?? CLASS_LABEL[c] ?? c,
+    rows: (universe as any[]).filter((u) => u.class === c).sort((a, b) => a.symbol.localeCompare(b.symbol)),
+  }))
+  .filter((g) => g.rows.length);
+const total = groups.reduce((n, g) => n + g.rows.length, 0);
+---
+<BaseLayout active="" title="All instruments" description={`All ${total.toLocaleString('en-US')} instruments in AlfaCat — US, Canadian, European and Asian shares, ETFs, indexes, commodities, currencies and crypto — each with its own page.`}>
+  <div class="container">
+    <main>
+      <div class="sec-head"><h1>All instruments</h1><span class="dim">{total.toLocaleString('en-US')} in the book</span></div>
+      <p class="dim" style="margin-top:-8px">Every instrument AlfaCat follows, each linking to its chart and end-of-day figures. To filter and sort them, use the <a href={`${base}/screener/`}>Screener</a>.</p>
+      <nav class="tk-jump" aria-label="Groups">
+        {groups.map((g) => <a href={`#${g.key}`}>{g.title} <span class="dim">{g.rows.length}</span></a>)}
+      </nav>
+      {groups.map((g) => (
+        <section id={g.key} class="tk-group">
+          <h2>{g.title} <span class="dim">{g.rows.length}</span></h2>
+          <ul class="tk-list">
+            {g.rows.map((u) => (
+              <li><a href={`${base}/ticker/${tickerSlug(u.symbol)}/`}><b>{u.symbol}</b> <span>{u.name}</span></a></li>
+            ))}
+          </ul>
+        </section>
+      ))}
+    </main>
+  </div>
+</BaseLayout>
+
+<style>
+  .tk-jump { display: flex; flex-wrap: wrap; gap: 6px 14px; margin: 14px 0 6px; font-size: 14px; }
+  .tk-group { margin-top: 22px; scroll-margin-top: 70px; }
+  .tk-group h2 { font-size: 18px; margin: 0 0 8px; }
+  .tk-list { list-style: none; margin: 0; padding: 0; columns: 3 240px; column-gap: 24px; }
+  .tk-list li { break-inside: avoid; padding: 3px 0; font-size: 13.5px; line-height: 1.35; }
+  .tk-list a { color: var(--text); display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .tk-list a:hover { color: var(--accent); text-decoration: none; }
+  .tk-list b { font-weight: 700; margin-right: 4px; }
+  .tk-list span { color: var(--text-dim); }
+</style>

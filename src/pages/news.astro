@@ -1,0 +1,6 @@
+---
+// News is the home page now (index.astro). Keep /news working for old links by
+// redirecting to the landing page.
+const base = import.meta.env.BASE_URL.replace(/\/$/, '');
+return Astro.redirect(`${base}/`, 301);
+---

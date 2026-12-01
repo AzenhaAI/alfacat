@@ -1,0 +1,25 @@
+{
+  "name": "alfacat",
+  "type": "module",
+  "version": "0.1.0",
+  "private": true,
+  "scripts": {
+    "dev": "astro dev",
+    "build": "astro build",
+    "preview": "astro preview",
+    "seed": "node scripts/seed.mjs",
+    "fetch:eod": "node scripts/fetch_eod.mjs",
+    "fetch:news": "node scripts/fetch_news.mjs",
+    "fetch:filings": "node scripts/fetch_filings.mjs",
+    "fetch:earnings": "node scripts/fetch_earnings.mjs",
+    "fetch:bulldozer": "node scripts/fetch_bulldozer.mjs",
+    "export:series": "node scripts/export_series.mjs",
+    "data:build": "node scripts/fetch_eod.mjs && node scripts/fetch_news.mjs && node scripts/fetch_filings.mjs && node scripts/fetch_earnings.mjs && node scripts/fetch_bulldozer.mjs && node scripts/export_series.mjs && node scripts/export_app_data.mjs",
+    "export:app": "node scripts/export_app_data.mjs",
+    "postbuild": "node scripts/build_og.mjs"
+  },
+  "dependencies": {
+    "@astrojs/sitemap": "^3.2.1",
+    "astro": "^4.16.0"
+  }
+}

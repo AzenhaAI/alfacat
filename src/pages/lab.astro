@@ -1,0 +1,235 @@
+---
+import BaseLayout from '../layouts/BaseLayout.astro';
+import universe from '../data/universe.json';
+const base = import.meta.env.BASE_URL.replace(/\/$/, '');
+// Feed the symbol picker with real prices so entry auto-fills.
+const picker = universe.map((u) => ({ symbol: u.symbol, name: u.name, price: u.price, ccy: u.ccy }));
+---
+<BaseLayout active="lab" title="Lab" description="A risk and scenario lab: position sizing and reward-to-risk worked out from your own inputs, the arithmetic a desk runs before a trade. No advice.">
+  <div class="container">
+    <main>
+      <div class="sec-head"><h1>Risk &amp; scenario lab</h1></div>
+      <p class="dim" style="margin-top:-8px">Position sizing and reward-to-risk, computed from your own inputs. No advice — just the arithmetic every desk runs before a trade.</p>
+
+      <div class="grid cols-2" style="margin-top:18px;align-items:start">
+        <div class="card">
+          <h3>Position sizer</h3>
+          <p class="meta" style="margin-bottom:14px">How many units to buy so a stop-loss costs a fixed slice of the account.</p>
+          <div class="controls" style="flex-direction:column;align-items:stretch;gap:12px">
+            <label>Instrument
+              <select id="pick"></select>
+            </label>
+            <label>Account size ($)<input type="number" id="acct" value="10000" /></label>
+            <label>Risk per trade (%) <span class="mono" id="riskv">1.0</span><input type="range" id="risk" min="0.25" max="5" step="0.25" value="1" /></label>
+            <label>Entry price<input type="number" id="entry" value="0" step="any" /></label>
+            <label>Stop-loss price<input type="number" id="stop" value="0" step="any" /></label>
+          </div>
+        </div>
+
+        <div class="card">
+          <h3>Result</h3>
+          <div class="grid cols-2 stats" style="margin-top:8px">
+            <div class="stat"><div class="k">Risk budget</div><div class="v" id="r-budget">—</div></div>
+            <div class="stat"><div class="k">Per-unit risk</div><div class="v" id="r-unit">—</div></div>
+            <div class="stat"><div class="k">Position size</div><div class="v" id="r-size">—</div></div>
+            <div class="stat"><div class="k">Position value</div><div class="v" id="r-value">—</div></div>
+          </div>
+          <p class="meta" id="r-note" style="margin-top:12px"></p>
+
+          <h3 style="margin-top:22px">Reward-to-risk</h3>
+          <div class="controls" style="gap:12px">
+            <label>Target price<input type="number" id="target" value="0" step="any" style="width:120px" /></label>
+            <div class="stat" style="flex:1"><div class="k">R multiple</div><div class="v" id="r-rr">—</div></div>
+          </div>
+          <p class="meta" id="rr-note"></p>
+        </div>
+      </div>
+
+      <section style="margin-top:28px">
+        <div class="sec-head"><h2>Portfolio backtest</h2></div>
+        <p class="dim" style="margin-top:-8px">Build a weighted basket, replay ~1&nbsp;year of real prices (daily-rebalanced), then project it forward with Monte-Carlo. Historical — <b>not a forecast</b>.</p>
+
+        <div class="grid cols-2" style="margin-top:14px;align-items:start">
+          <div class="card">
+            <h3 style="margin-top:0">Basket</h3>
+            <div class="controls" style="gap:10px;align-items:flex-end">
+              <label style="flex:1">Instrument<select id="bt-pick"></select></label>
+              <label>Weight %<input type="number" id="bt-w" value="25" min="0" style="width:90px" /></label>
+              <button class="chip" id="bt-add" type="button">＋ Add</button>
+            </div>
+            <div style="display:flex;gap:8px;margin-top:10px">
+              <button class="chip" id="bt-load" type="button">Load from Portfolio</button>
+              <button class="chip" id="bt-clear" type="button">Clear</button>
+            </div>
+            <div id="bt-rows" style="margin-top:12px"></div>
+            <div class="controls" style="margin-top:14px;gap:12px;align-items:flex-end">
+              <label>Risk-free %<input type="number" id="bt-rf" value="4" step="0.5" style="width:80px" /></label>
+              <button class="wl-add" id="bt-run" type="button" style="height:38px;margin-left:auto">Run backtest</button>
+            </div>
+          </div>
+          <div class="card">
+            <h3 style="margin-top:0">Historical (last ~1y)</h3>
+            <div class="grid cols-3 stats">
+              <div class="stat"><div class="k">Total return</div><div class="v" id="m-tot">—</div></div>
+              <div class="stat"><div class="k">CAGR</div><div class="v" id="m-cagr">—</div></div>
+              <div class="stat"><div class="k">Volatility</div><div class="v" id="m-vol">—</div></div>
+              <div class="stat"><div class="k">Max drawdown</div><div class="v" id="m-dd">—</div></div>
+              <div class="stat"><div class="k">Sharpe</div><div class="v" id="m-sharpe">—</div></div>
+              <div class="stat"><div class="k">Days</div><div class="v" id="m-days">—</div></div>
+            </div>
+            <div class="chart-box" style="margin-top:12px"><svg id="bt-eq" class="chart-price" style="height:150px" preserveAspectRatio="none" viewBox="0 0 1000 150"></svg></div>
+            <p class="dim" style="font-size:11px">Equity curve · basket rebased to 100.</p>
+          </div>
+        </div>
+
+        <div class="card" style="margin-top:14px">
+          <h3 style="margin-top:0">Monte-Carlo — 1-year projection</h3>
+          <p class="meta" id="mc-note">Run a backtest to project it forward.</p>
+          <div class="chart-box"><svg id="bt-mc" class="chart-price" style="height:200px" preserveAspectRatio="none" viewBox="0 0 1000 200"></svg></div>
+          <div class="grid cols-3 stats" style="margin-top:12px">
+            <div class="stat"><div class="k">Median 1y</div><div class="v" id="mc-med">—</div></div>
+            <div class="stat"><div class="k">10th–90th pct</div><div class="v" id="mc-band" style="font-size:16px">—</div></div>
+            <div class="stat"><div class="k">Prob. of loss</div><div class="v" id="mc-loss">—</div></div>
+          </div>
+        </div>
+      </section>
+
+      <p class="notice" style="margin-top:22px">Educational math on your own inputs — no advice. Backtests use ~1 year of end-of-day data; past performance and Monte-Carlo paths do not predict the future.</p>
+    </main>
+  </div>
+
+  <script define:vars={{ picker, base }}>
+    const $ = (s) => document.querySelector(s);
+    const fmt = (v) => '$' + v.toLocaleString('en-US', { maximumFractionDigits: 2 });
+    const sel = $('#pick');
+    sel.innerHTML = picker.map((p) => `<option value="${p.symbol}">${p.symbol} — ${p.name}</option>`).join('');
+
+    function autofill() {
+      const p = picker.find((x) => x.symbol === sel.value);
+      $('#entry').value = p.price;
+      $('#stop').value = +(p.price * 0.95).toFixed(p.price < 5 ? 4 : 2); // default 5% stop
+      $('#target').value = +(p.price * 1.15).toFixed(p.price < 5 ? 4 : 2);
+      calc();
+    }
+    function calc() {
+      const acct = +$('#acct').value, risk = +$('#risk').value;
+      const entry = +$('#entry').value, stop = +$('#stop').value, target = +$('#target').value;
+      const budget = acct * risk / 100;
+      const perUnit = Math.abs(entry - stop);
+      $('#r-budget').textContent = fmt(budget);
+      $('#r-unit').textContent = perUnit ? fmt(perUnit) : '—';
+      if (perUnit > 0 && entry > 0) {
+        const size = budget / perUnit;
+        const value = size * entry;
+        $('#r-size').textContent = size.toLocaleString('en-US', { maximumFractionDigits: size < 10 ? 3 : 0 });
+        $('#r-value').textContent = fmt(value);
+        const over = value > acct;
+        $('#r-note').innerHTML = over
+          ? `<span class="down">Position value exceeds the account — needs ${(value / acct).toFixed(1)}× leverage.</span>`
+          : `Uses ${((value / acct) * 100).toFixed(0)}% of capital; you lose ${fmt(budget)} if the stop hits.`;
+      } else { $('#r-size').textContent = '—'; $('#r-value').textContent = '—'; $('#r-note').textContent = 'Set an entry above the stop.'; }
+
+      const rew = Math.abs(target - entry);
+      if (perUnit > 0 && rew > 0) {
+        const rr = rew / perUnit;
+        $('#r-rr').textContent = rr.toFixed(2) + ' : 1';
+        $('#r-rr').className = 'v ' + (rr >= 2 ? 'up' : rr < 1 ? 'down' : '');
+        $('#rr-note').textContent = rr >= 2 ? 'Reward is at least 2× the risk — the classic threshold.' : rr < 1 ? 'You are risking more than the potential reward.' : 'Modest edge; many traders want ≥ 2:1.';
+      } else { $('#r-rr').textContent = '—'; $('#rr-note').textContent = ''; }
+    }
+    $('#risk').addEventListener('input', (e) => { $('#riskv').textContent = (+e.target.value).toFixed(2); calc(); });
+    ['acct','entry','stop','target'].forEach((id) => $('#' + id).addEventListener('input', calc));
+    sel.addEventListener('change', autofill);
+    autofill();
+
+    // ---------- Portfolio backtest ----------
+    const btPick = $('#bt-pick');
+    btPick.innerHTML = picker.map((p) => `<option value="${p.symbol}">${p.symbol} — ${p.name}</option>`).join('');
+    let basket = [];
+    const priceOf = (s) => (picker.find((p) => p.symbol === s) || {}).price || 0;
+    const cacheS = {};
+    async function series(sym) { if (cacheS[sym]) return cacheS[sym]; try { cacheS[sym] = await (await fetch(`${base}/series/${sym}.json`)).json(); } catch { cacheS[sym] = { d: [], c: [] }; } return cacheS[sym]; }
+
+    function renderRows() {
+      const tot = basket.reduce((s, b) => s + b.w, 0);
+      $('#bt-rows').innerHTML = basket.length
+        ? basket.map((b) => `<div style="display:flex;align-items:center;gap:10px;padding:7px 0;border-bottom:1px solid var(--border)"><b>${b.sym}</b><span class="dim" style="font-size:12px">${tot ? (b.w / tot * 100).toFixed(0) : 0}%</span><button class="star" data-btrm="${b.sym}" style="margin-left:auto" title="Remove">✕</button></div>`).join('')
+        : '<span class="dim" style="font-size:13px">Add instruments, or load your Portfolio.</span>';
+    }
+    $('#bt-add').addEventListener('click', () => { const s = btPick.value, w = +$('#bt-w').value; if (!s || !(w > 0)) return; const ex = basket.find((b) => b.sym === s); if (ex) ex.w = w; else basket.push({ sym: s, w }); renderRows(); });
+    document.addEventListener('click', (e) => { const b = e.target.closest('[data-btrm]'); if (b) { basket = basket.filter((x) => x.sym !== b.dataset.btrm); renderRows(); } });
+    $('#bt-clear').addEventListener('click', () => { basket = []; renderRows(); });
+    $('#bt-load').addEventListener('click', () => {
+      let pf = {}; try { pf = JSON.parse(localStorage.getItem('ac-portfolio')) || {}; } catch {}
+      basket = Object.keys(pf).map((s) => ({ sym: s, w: +(pf[s].qty * priceOf(s)).toFixed(2) })).filter((b) => b.w > 0);
+      renderRows();
+      if (!basket.length) $('#mc-note').textContent = 'Your Portfolio is empty — add positions on the Portfolio page first.';
+    });
+    renderRows();
+
+    const meanSd = (a) => { const n = a.length, m = a.reduce((s, v) => s + v, 0) / n; let v = 0; for (const r of a) v += (r - m) ** 2; return { m, sd: Math.sqrt(v / n) }; };
+    function drawLine(sel2, vals, color) {
+      const svg = $(sel2), H = +svg.getAttribute('viewBox').split(' ')[3], W = 1000, P = 6;
+      const min = Math.min(...vals), max = Math.max(...vals);
+      const x = (i) => P + i / (vals.length - 1) * (W - 2 * P), y = (v) => H - P - ((v - min) / ((max - min) || 1)) * (H - 2 * P);
+      const d = vals.map((v, i) => `${i ? 'L' : 'M'}${x(i).toFixed(1)},${y(v).toFixed(1)}`).join(' ');
+      const base = (min < 100 && max > 100) ? `<line x1="0" y1="${y(100).toFixed(1)}" x2="${W}" y2="${y(100).toFixed(1)}" stroke="var(--text-dim)" stroke-dasharray="4 4" opacity=".4"/>` : '';
+      svg.innerHTML = base + `<path d="${d}" fill="none" stroke="${color}" stroke-width="2"/>`;
+    }
+    const gauss = () => { let u = 0, v = 0; while (!u) u = Math.random(); while (!v) v = Math.random(); return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * v); };
+
+    async function runBacktest() {
+      if (!basket.length) { $('#mc-note').textContent = 'Add instruments first.'; return; }
+      const syms = basket.map((b) => b.sym), tot = basket.reduce((s, b) => s + b.w, 0), wts = basket.map((b) => b.w / tot);
+      const ser = await Promise.all(syms.map(series));
+      const maps = ser.map((s) => new Map(s.d.map((d, i) => [d, s.c[i]])));
+      const common = ser[0].d.filter((d) => maps.every((m) => m.has(d))).sort();
+      if (common.length < 30) { $('#mc-note').textContent = 'Not enough overlapping price history for this basket.'; return; }
+      const closes = maps.map((m) => common.map((d) => m.get(d))), days = common.length;
+      const portRet = [];
+      for (let i = 1; i < days; i++) { let r = 0; for (let k = 0; k < syms.length; k++) r += wts[k] * ((closes[k][i] - closes[k][i - 1]) / closes[k][i - 1]); portRet.push(r); }
+      const eq = [100]; for (const r of portRet) eq.push(eq[eq.length - 1] * (1 + r));
+      const last = eq[eq.length - 1], totalRet = last / 100 - 1, years = days / 252, cagr = Math.pow(last / 100, 1 / years) - 1;
+      const { m, sd } = meanSd(portRet), volAnn = sd * Math.sqrt(252), rf = (+$('#bt-rf').value || 0) / 100, sharpe = volAnn ? (m * 252 - rf) / volAnn : 0;
+      let peak = eq[0], mdd = 0; for (const v of eq) { if (v > peak) peak = v; const dd = (v - peak) / peak; if (dd < mdd) mdd = dd; }
+      const pf = (v) => (v >= 0 ? '+' : '') + (v * 100).toFixed(1) + '%';
+      const set = (id, txt, cls) => { const el = $(id); el.textContent = txt; el.className = 'v ' + (cls || ''); };
+      set('#m-tot', pf(totalRet), totalRet >= 0 ? 'up' : 'down');
+      set('#m-cagr', pf(cagr), cagr >= 0 ? 'up' : 'down');
+      set('#m-vol', (volAnn * 100).toFixed(1) + '%', '');
+      set('#m-dd', (mdd * 100).toFixed(1) + '%', 'down');
+      set('#m-sharpe', sharpe.toFixed(2), sharpe >= 1 ? 'up' : sharpe < 0 ? 'down' : '');
+      set('#m-days', String(days), '');
+      drawLine('#bt-eq', eq, `var(--${totalRet >= 0 ? 'up' : 'down'})`);
+      monteCarlo(m, sd);
+    }
+
+    function monteCarlo(mean, sd) {
+      const STEPS = 252, SIMS = 500, bands = { 10: [100], 50: [100], 90: [100] };
+      let cur = new Array(SIMS).fill(100);
+      for (let step = 1; step <= STEPS; step++) {
+        for (let s = 0; s < SIMS; s++) cur[s] *= (1 + mean + sd * gauss());
+        const sorted = [...cur].sort((a, b) => a - b);
+        bands[10].push(sorted[Math.floor(SIMS * 0.1)]);
+        bands[50].push(sorted[Math.floor(SIMS * 0.5)]);
+        bands[90].push(sorted[Math.floor(SIMS * 0.9)]);
+      }
+      const probLoss = cur.filter((v) => v < 100).length / SIMS;
+      const svg = $('#bt-mc'), W = 1000, H = 200, P = 6;
+      const all = bands[10].concat(bands[90]), min = Math.min(...all), max = Math.max(...all);
+      const x = (i) => P + i / STEPS * (W - 2 * P), y = (v) => H - P - ((v - min) / ((max - min) || 1)) * (H - 2 * P);
+      const up = bands[90].map((v, i) => `${i ? 'L' : 'M'}${x(i).toFixed(1)},${y(v).toFixed(1)}`).join(' ');
+      const lo = bands[10].map((v, i) => `${x(i).toFixed(1)},${y(v).toFixed(1)}`).reverse();
+      const med = bands[50].map((v, i) => `${i ? 'L' : 'M'}${x(i).toFixed(1)},${y(v).toFixed(1)}`).join(' ');
+      const yb = (min < 100 && max > 100) ? `<line x1="0" y1="${y(100).toFixed(1)}" x2="${W}" y2="${y(100).toFixed(1)}" stroke="var(--text-dim)" stroke-dasharray="4 4" opacity=".4"/>` : '';
+      svg.innerHTML = `<path d="${up} L${lo.join(' L')} Z" fill="var(--accent)" opacity="0.12"/>${yb}<path d="${med}" fill="none" stroke="var(--accent)" stroke-width="2"/>`;
+      const f = (v) => (v >= 100 ? '+' : '') + (v - 100).toFixed(0) + '%';
+      const set = (id, txt, cls) => { const el = $(id); el.textContent = txt; el.className = 'v ' + (cls || ''); };
+      set('#mc-med', f(bands[50][STEPS]), bands[50][STEPS] >= 100 ? 'up' : 'down');
+      $('#mc-band').textContent = `${f(bands[10][STEPS])} … ${f(bands[90][STEPS])}`;
+      set('#mc-loss', (probLoss * 100).toFixed(0) + '%', probLoss > 0.5 ? 'down' : '');
+      $('#mc-note').textContent = '500 simulated paths over ~1 year, drawn from the basket’s daily mean & volatility. Shaded = 10th–90th percentile, line = median.';
+    }
+    $('#bt-run').addEventListener('click', runBacktest);
+  </script>
+</BaseLayout>

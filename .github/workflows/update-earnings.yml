@@ -1,0 +1,110 @@
+name: Update earnings & ratios
+
+# Earnings dates, P/E, P/B, ROE, market cap and dividend yield from Finnhub.
+#
+# Split out of the daily EOD refresh because of the price of a timer: Finnhub's
+# free tier allows 60 requests a minute, the US universe is ~1,600 names at two
+# calls each, and the fetcher sleeps 1.1 s between calls. That is an hour on a
+# paid runner doing nothing, and these figures do not move day to day — a
+# weekend refresh is as fresh as anyone needs.
+#
+# Saturday morning, after Friday's EOD run has landed, so the ratios are
+# computed against the week's last close.
+on:
+  schedule:
+    - cron: '0 8 * * 6'   # Saturday 08:00 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+# Same group as the daily job: the two must never commit data files at the
+# same moment, and neither should cancel the other.
+concurrency:
+  group: alfacat-data
+  cancel-in-progress: false
+
+jobs:
+  earnings:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout alfacat
+        uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - run: npm ci
+
+      - name: Fetch earnings dates & ratios (Finnhub)
+        run: npm run fetch:earnings
+        env:
+          FINNHUB_TOKEN: ${{ secrets.FINNHUB_TOKEN }}
+
+      # The universe file carries the ratios, and both exports read it.
+      - name: Export slim series for Compare page
+        run: npm run export:series
+
+      - name: Export app data endpoints (Flutter client)
+        run: npm run export:app
+
+      - name: Commit refreshed data
+        run: |
+          git config user.name  "alfacat-bot"
+          git config user.email "actions@users.noreply.github.com"
+          git add src/data public/series public/data
+          git commit -m "chore(data): earnings & ratios refresh $(date -u +%F)" || echo "no data changes"
+          # Spaced out, like the daily job's loop: the usual cause is another
+          # push landing first, but GitHub itself refuses writes for a few
+          # minutes now and then, and instant retries only confirm that.
+          for attempt in 1 2 3 4 5; do
+            git push && exit 0
+            echo "push rejected (attempt $attempt) — waiting $((attempt * 60))s, then rebasing onto origin/main"
+            sleep $((attempt * 60))
+            git pull --rebase -X ours origin main || {
+              echo "::error::rebase failed; leaving main untouched"
+              exit 1
+            }
+          done
+          echo "::error::could not push after 5 attempts"
+          exit 1
+
+      # 2,652 pages need more heap than Node grants by default. The daily job
+      # learned this on 11 September; this one was split out of it afterwards
+      # and inherited the plain command, so its first Saturday run died with
+      # "heap out of memory" after the earnings fetch had already landed.
+      - name: Build site
+        run: npm run build
+        env:
+          NODE_OPTIONS: --max-old-space-size=5120
+
+      - name: Checkout azenha (deploy target)
+        uses: actions/checkout@v4
+        with:
+          repository: AzenhaAI/azenha
+          token: ${{ secrets.AZENHA_DEPLOY_TOKEN }}
+          path: azenha
+
+      - name: Sync build into azenha/alfacat
+        run: rsync -a --delete dist/ azenha/alfacat/
+
+      - name: Commit & push to azenha (triggers Cloudflare deploy)
+        working-directory: azenha
+        run: |
+          git config user.name  "alfacat-bot"
+          git config user.email "actions@users.noreply.github.com"
+          git add alfacat
+          git commit -m "AlfaCat: earnings & ratios refresh $(date -u +%F)" || { echo "no changes"; exit 0; }
+          for attempt in 1 2 3 4 5; do
+            git push && exit 0
+            echo "push rejected (attempt $attempt) — waiting $((attempt * 60))s, then rebasing onto origin/main"
+            sleep $((attempt * 60))
+            git pull --rebase -X ours origin main || {
+              echo "::error::rebase failed; leaving azenha untouched"
+              exit 1
+            }
+          done
+          echo "::error::could not push to azenha after 5 attempts"
+          exit 1

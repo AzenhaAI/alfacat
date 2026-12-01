@@ -1,0 +1,43 @@
+---
+import universe from '../data/universe.json';
+import BaseLayout from '../layouts/BaseLayout.astro';
+const base = import.meta.env.BASE_URL.replace(/\/$/, '');
+---
+<BaseLayout active="ask" title="Ask AI" description={`Type a metric or a ticker — P/E, RSI, Apple — for its definition, where it sits across ${universe.length.toLocaleString('en-US')} instruments and who leads; an optional AI summary phrases those figures. Beta.`}>
+  <div class="container">
+    <main class="ask-page">
+      <div class="sec-head"><h1>Ask AI</h1></div>
+      {/* The app's banner, word for word in spirit: what it is, what is sent
+          where, and that it can be wrong. */}
+      <div class="beta-box">
+        <span class="beta-badge">BETA</span>
+        <p>Answers are put together here from the book and the glossary. Tap <b>Ask AI for a summary</b> and your question, with those figures, goes to our server to be phrased by an AI model (Claude, by Anthropic, or a model on Cloudflare if it is unavailable); we keep no record of it. AI answers can be wrong — the figures are the source. Information, not investment advice.</p>
+      </div>
+
+      <form id="ask-form" role="search" class="ask-form" data-base={base}>
+        <input id="ask-in" type="search" autocomplete="off" autocorrect="off" autocapitalize="characters" spellcheck="false" enterkeyhint="search" placeholder="A metric or a ticker — P/E, RSI, Apple…" aria-label="Your question" />
+        <button type="submit" class="btn">Ask</button>
+      </form>
+      <div class="chip-row ask-try" aria-label="Try">
+        <button type="button" class="chip" data-ask="P/E">P/E</button>
+        <button type="button" class="chip" data-ask="Dividend yield">Dividend yield</button>
+        <button type="button" class="chip" data-ask="RSI">RSI</button>
+        <button type="button" class="chip" data-ask="Beta">Beta</button>
+        <button type="button" class="chip" data-ask="AAPL">AAPL</button>
+        <button type="button" class="chip" data-ask="NVDA">NVDA</button>
+        <button type="button" class="chip" data-ask="what is Apple's beta?">what is Apple's beta?</button>
+        <button type="button" class="chip" data-ask="NVDA vs AMD">NVDA vs AMD</button>
+        <button type="button" class="chip" data-ask="High dividend US stocks">High dividend US stocks</button>
+        <button type="button" class="chip" data-ask="Oversold US stocks">Oversold US stocks</button>
+      </div>
+
+      <div id="ask-ai" class="ask-ai" aria-live="polite"></div>
+      <div id="ask-out" aria-live="polite" hidden></div>
+
+      <p class="dim" style="font-size:13px;margin-top:28px">
+        Questions asking whether to buy, sell or hold are declined before anything is sent. Something answered wrongly? Use <b>Report this answer</b> under the summary, or write to <a href="mailto:agent@azenha.ai?subject=Ask%20AI">agent@azenha.ai</a>.
+      </p>
+    </main>
+  </div>
+  <script src={`${base}/ask.js`} defer></script>
+</BaseLayout>

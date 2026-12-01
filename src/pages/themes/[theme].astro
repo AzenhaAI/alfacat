@@ -1,0 +1,180 @@
+---
+// One theme basket on one page — the site's twin of the app's theme screen.
+import BaseLayout from '../../layouts/BaseLayout.astro';
+import { basket, THEME_ORDER, THEME_TITLE, type ThemeKey } from '../../lib/themes';
+import { fmtPct, fmtPrice, dir } from '../../lib/format';
+import { tickerSlug } from '../../lib/slug';
+
+export function getStaticPaths() {
+  return THEME_ORDER.filter((t) => basket(t)).map((theme) => ({ params: { theme } }));
+}
+const theme = Astro.params.theme as ThemeKey;
+const b = basket(theme)!;
+const base = import.meta.env.BASE_URL.replace(/\/$/, '');
+const pe = (v: number | null) => (v == null ? '—' : v.toFixed(1));
+const shortDate = (iso: string) => new Date(iso + 'T00:00:00Z').toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' });
+
+// The chart, drawn here as SVG: the basket against the Nasdaq 100 and the
+// S&P 500, each rebased to 100 at the start of the year shown.
+const W = 1000, H = 240;
+const series = [
+  { name: b.line.name, color: '#f472b6', v: b.line.values },
+  ...(b.nasdaq ? [{ name: 'Nasdaq 100', color: '#c084fc', v: b.nasdaq.values }] : []),
+  ...(b.sp500 ? [{ name: 'S&P 500', color: '#60a5fa', v: b.sp500.values }] : []),
+];
+const all = series.flatMap((s) => s.v.filter((x): x is number => x != null));
+const lo = Math.min(...all, 100), hi = Math.max(...all, 100), span = hi - lo || 1;
+const n = b.dates.length;
+const x = (i: number) => (i / Math.max(1, n - 1)) * W;
+const y = (v: number) => 8 + (1 - (v - lo) / span) * (H - 16);
+const path = (v: (number | null)[]) => {
+  let d = '', pen = false;
+  v.forEach((p, i) => { if (p == null) { pen = false; return; } d += `${pen ? 'L' : 'M'}${x(i).toFixed(1)},${y(p).toFixed(1)}`; pen = true; });
+  return d;
+};
+const ticks = [0, 0.25, 0.5, 0.75, 1].map((f) => Math.round(f * (n - 1)));
+// A year on the axis: "Oct 29 … Oct 28" read as a single month.
+const monthYear = (iso: string) => {
+  const d = new Date(iso + 'T00:00:00Z');
+  return `${d.toLocaleDateString('en-US', { month: 'short', timeZone: 'UTC' })} \u2019${String(d.getUTCFullYear()).slice(2)}`;
+};
+const maxShare = Math.max(...b.shares.map((s) => Math.abs(s.share)), 0.0001);
+const days = (iso?: string) => {
+  if (!iso) return '';
+  const d = Math.round((Date.parse(iso) - Date.parse(b.today)) / 864e5);
+  return d <= 0 ? 'today' : d === 1 ? 'tomorrow' : `in ${d} days`;
+};
+---
+{/* The App Store badge here opens the "Themes" custom product page, whose
+    screenshots show the baskets (approved by Apple 17 Nov 2026). */}
+<BaseLayout active="home" title={THEME_TITLE[theme]} description={b.intro} appStoreUrl="https://apps.apple.com/app/alfacat-stocks/id6797792137?ppid=5dc40304-0bad-4e2a-bee4-9aeb880a550c">
+  <div class="container">
+    <main class="theme-page">
+      <div class="sec-head"><h1>{b.title}</h1><span class="dim">{b.count} names · equal weight</span></div>
+      <p class="dim" style="margin-top:-8px">{b.intro}</p>
+
+      {theme === 'ai' && <div id="weekly-note"></div>}
+
+      <div class="grid cols-3 stats" style="margin-top:14px">
+        <div class="stat"><div class="k">Today</div><div class={`v ${dir(b.dayChg)}`}>{fmtPct(b.dayChg == null ? null : +b.dayChg.toFixed(2))}</div></div>
+        <div class="stat"><div class="k">1 year</div><div class={`v ${dir(b.yearChg)}`}>{fmtPct(b.yearChg == null ? null : +b.yearChg.toFixed(2))}</div></div>
+        <div class="stat"><div class="k">S&amp;P 500, 1 year</div><div class={`v ${dir(b.spYearChg)}`}>{fmtPct(b.spYearChg == null ? null : +b.spYearChg.toFixed(2))}</div></div>
+      </div>
+
+      <figure class="th-chart">
+        <div class="th-plot">
+          <svg viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none" role="img" aria-label={`${b.line.name} against the Nasdaq 100 and the S&P 500 over one year, each starting at 100`}>
+            <line x1="0" x2={W} y1={y(100)} y2={y(100)} class="th-base" />
+            {series.slice().reverse().map((s) => <path d={path(s.v)} stroke={s.color} />)}
+          </svg>
+          {/* Labels in HTML, so the stretched SVG does not squash them. */}
+          {[hi, 100, lo].filter((v, k, a) => a.indexOf(v) === k).map((v) => <span class="th-ax th-y" style={`top:${(y(v) / H) * 100}%`}>{v.toFixed(0)}</span>)}
+        </div>
+        <div class="th-x">{ticks.map((i) => <span class="th-ax">{monthYear(b.dates[i])}</span>)}</div>
+        <figcaption>
+          {series.map((s) => <span><i style={`background:${s.color}`}></i>{s.name}</span>)}
+          <span class="dim">each line starts at 100</span>
+        </figcaption>
+      </figure>
+
+      <div class="sec-head"><h2>How broad</h2><span class="dim">of {b.count} names</span></div>
+      <div class="grid cols-4 stats">
+        <div class="stat"><div class="k">Above 50-day average</div><div class="v">{b.aboveMa50} of {b.withMa50}</div></div>
+        <div class="stat"><div class="k">Within 5% of 52w high</div><div class="v">{b.nearHigh} of {b.count}</div></div>
+        <div class="stat"><div class="k">RSI 70 or above</div><div class="v">{b.rsiHot}</div></div>
+        <div class="stat"><div class="k">RSI 30 or below</div><div class="v">{b.rsiCold}</div></div>
+      </div>
+
+      <div class="sec-head"><h2>Who moved it today</h2><span class="dim">share of {fmtPct(b.dayChg == null ? null : +b.dayChg.toFixed(2))}, in points</span></div>
+      <div class="th-shares">
+        {b.shares.map(({ row, share }) => (
+          <a class="th-share" href={`${base}/ticker/${tickerSlug(row.symbol)}/`}>
+            <b>{row.symbol}</b>
+            <span class="th-bar"><span class={share >= 0 ? 'up' : 'down'} style={`${share >= 0 ? 'left:50%' : `right:50%`};width:${(Math.abs(share) / maxShare) * 50}%`}></span></span>
+            <em class={dir(share)}>{Math.abs(share) < 0.005 ? '0.00' : `${share >= 0 ? '+' : ''}${share.toFixed(2)}`}</em>
+          </a>
+        ))}
+      </div>
+
+      {b.layers.map((l) => (
+        <section>
+          <div class="sec-head"><h2>{l.name}</h2><span class="dim">today {fmtPct(l.day == null ? null : +l.day.toFixed(2))} · YTD {fmtPct(l.ytd == null ? null : +l.ytd.toFixed(2))}</span></div>
+          <div class="tbl-wrap">
+            <table>
+              <thead><tr><th>Symbol</th><th>Price</th><th>1D</th><th class="th-ytd">YTD</th><th>P/E</th></tr></thead>
+              <tbody>
+                {l.rows.map((r) => (
+                  <tr>
+                    <td><a href={`${base}/ticker/${tickerSlug(r.symbol)}/`}><span class="sym">{r.symbol}</span></a><div class="nm">{r.name}</div></td>
+                    <td class="num">{fmtPrice(r.price ?? null, r.ccy)}</td>
+                    <td class={`num ${dir(r.chg1d ?? null)}`}>{fmtPct(r.chg1d ?? null)}</td>
+                    <td class={`num th-ytd ${dir(r.chgYTD ?? null)}`}>{fmtPct(r.chgYTD ?? null)}</td>
+                    <td class="num">{pe(r.pe ?? null)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </section>
+      ))}
+
+      <div class="sec-head"><h2>What it is priced at</h2><span class="dim">median P/E</span></div>
+      <div class="grid cols-2 stats">
+        <div class="stat"><div class="k">This basket</div><div class="v">{pe(b.medianPe)}</div></div>
+        <div class="stat"><div class="k">S&amp;P 500</div><div class="v">{pe(b.sp500MedianPe)}</div></div>
+      </div>
+      <p class="dim" style="font-size:12.5px">Medians of the names that report a positive P/E — {b.withPe} of {b.count} here. A median is not the index's own P/E; it shows where the typical member sits.</p>
+
+      <div class="sec-head"><h2>Reporting next</h2><span class="dim">{b.upcoming.length ? 'next 60 days' : 'none in 60 days'}</span></div>
+      {b.upcoming.length > 0 && (
+        <div class="cal-list" style="max-width:760px">
+          {b.upcoming.map((r) => (
+            <a class="cal-row" href={`${base}/ticker/${tickerSlug(r.symbol)}/`}>
+              <span class="cal-who"><span class="sym">{r.symbol}</span><span class="nm">{r.name}</span></span>
+              <span class="cal-meta"><span>{shortDate(r.nextEarnings!)}</span><span class="dim">{days(r.nextEarnings)}</span></span>
+            </a>
+          ))}
+        </div>
+      )}
+
+      <nav class="th-others" aria-label="Other baskets">
+        {THEME_ORDER.filter((t) => t !== theme && basket(t)).map((t) => <a class="chip" href={`${base}/themes/${t}/`}>{THEME_TITLE[t]}</a>)}
+      </nav>
+      <p class="dim" style="font-size:12px;margin-top:18px">Equal-weight baskets chosen by AlfaCat from the instruments it follows. Information, not investment advice.</p>
+    </main>
+  </div>
+  {theme === 'ai' && <script src={`${base}/weekly.js`} defer></script>}
+</BaseLayout>
+
+<style>
+  /* The header says "Markets"; on a phone the basket's name must still show. */
+  .theme-page > .sec-head:first-child { position: static; width: auto; height: auto; overflow: visible; clip: auto; white-space: normal; margin: 0 0 14px; }
+  .theme-page > .sec-head:not(:first-child), .theme-page > section { margin-top: 26px; }
+  .th-chart { margin: 16px 0 0; }
+  .th-plot { position: relative; padding-right: 40px; }
+  .th-chart svg { display: block; width: 100%; height: 240px; overflow: visible; }
+  .th-chart path { fill: none; stroke-width: 2; vector-effect: non-scaling-stroke; stroke-linejoin: round; }
+  .th-base { stroke: var(--border); stroke-dasharray: 4 4; vector-effect: non-scaling-stroke; }
+  .th-ax { color: var(--text-dim); font: 11px var(--mono); }
+  .th-y { position: absolute; right: 0; transform: translateY(-50%); }
+  .th-x { display: flex; justify-content: space-between; padding-right: 40px; margin-top: 4px; }
+  @media (max-width: 520px) {
+    .th-chart svg { height: 200px; } .th-x span:nth-child(even) { display: none; }
+    /* The layer header carries the layer's YTD; the column would need a swipe. */
+    .th-ytd { display: none; }
+    .theme-page td .nm { max-width: 108px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  }
+  .th-chart figcaption { display: flex; flex-wrap: wrap; gap: 6px 16px; font-size: 13px; margin-top: 6px; }
+  .th-chart figcaption i { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 6px; vertical-align: -1px; }
+  .th-shares { display: grid; gap: 2px; max-width: 760px; }
+  .th-share { display: grid; grid-template-columns: 96px 1fr 70px; align-items: center; gap: 10px; padding: 4px 2px; color: var(--text); font-size: 13.5px; }
+  .th-share:hover { background: var(--bg-elev); text-decoration: none; }
+  .th-share b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .th-share em { font-style: normal; text-align: right; font-family: var(--mono); font-size: 12.5px; }
+  .th-bar { position: relative; height: 12px; border-left: 0; }
+  .th-bar::before { content: ''; position: absolute; left: 50%; top: 0; bottom: 0; width: 1px; background: var(--border); }
+  .th-bar span { position: absolute; top: 2px; bottom: 2px; border-radius: 3px; opacity: .8; }
+  .th-bar span.up { background: var(--up); }
+  .th-bar span.down { background: var(--down); }
+  .th-others { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 22px; }
+</style>

@@ -1,0 +1,387 @@
+---
+import BaseLayout from '../layouts/BaseLayout.astro';
+import rawUniverse from '../data/universe.json';
+import { CLASS_LABEL } from '../lib/format';
+import { CCY_SYM } from '../lib/ccy';
+import { tickerSlug } from '../lib/slug';
+import { THEMES } from '../../scripts/themes.mjs';
+const base = import.meta.env.BASE_URL.replace(/\/$/, '');
+// Tag each row with the curated baskets it belongs to (AI …) so the Screener
+// can filter by theme as well as by asset class — same source as the index.
+const THEME_LABEL: Record<string, string> = Object.fromEntries(
+  Object.entries(THEMES).map(([k, t]: [string, any]) => [k, t.label])
+);
+// Retired rows (silent at the source for a month) have no day to screen on.
+const universe = rawUniverse.filter((u: any) => !u.retired).map((u: any) => {
+  const themes = Object.entries(THEMES)
+    .filter(([, t]: [string, any]) => t.symbols.includes(u.symbol))
+    .map(([k]) => k);
+  return themes.length ? { ...u, themes } : u;
+});
+const themes = Object.keys(THEMES);
+const classes = [...new Set(universe.map((u) => u.class))];
+const exchanges = [...new Set(universe.map((u) => u.exch))];
+// Which regions list on each exchange, so the chips can follow the region.
+const exchRegions = (x: string) => [...new Set(universe.filter((u) => u.exch === x).map((u) => u.region))].join(' ');
+---
+<BaseLayout active="screener" title="Screener" description="Filter every instrument AlfaCat follows by region, class, exchange, P/E, dividend yield and RSI on daily closes, save presets and pin rows to a watchlist.">
+  <div class="container">
+    <main>
+      <h1 class="sr-only">Screener</h1>
+      {/* The app's screener, top to bottom: a search field, a row of
+          regions, a row of classes, and everything finer folded under
+          Filters. Rows scroll sideways on a phone instead of stacking. */}
+      <label class="field-search">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M15.5 14h-.79l-.28-.27A6.47 6.47 0 0 0 16 9.5 6.5 6.5 0 1 0 9.5 16c1.61 0 3.09-.59 4.23-1.57l.27.28v.79l5 4.99L20.49 19l-4.99-5zm-6 0C7.01 14 5 11.99 5 9.5S7.01 5 9.5 5 14 7.01 14 9.5 11.99 14 9.5 14z"/></svg>
+        <input type="text" id="q" placeholder="Search symbol or name" autocomplete="off" autocorrect="off" autocapitalize="characters" spellcheck="false" />
+      </label>
+
+      <div class="chip-line">
+        <div class="chip-row" id="region-chips">
+          <button class="chip on" data-region="all">All regions</button>
+          <button class="chip" data-region="us">US</button>
+          <button class="chip" data-region="ca">Canada</button>
+          <button class="chip" data-region="eu">Europe</button>
+          <button class="chip" data-region="asia">Asia</button>
+          <label class="chip" id="fund-chip" style="cursor:pointer;user-select:none">
+            <input type="checkbox" id="fund" style="display:none" />Has P/E &amp; cap
+          </label>
+        </div>
+      </div>
+
+      <div class="chip-line">
+        <div class="chip-row" id="class-chips">
+          <button class="chip on" data-class="all">All</button>
+          {/* Themes cut across asset classes (AI spans chips, hyperscalers,
+              hardware), so they filter on the row's `themes` tag. */}
+          {themes.map((t) => <button class="chip" data-class={`#${t}`}>{THEME_LABEL[t] ?? t.toUpperCase()}</button>)}
+          {classes.map((c) => <button class={`chip${c === 'moex' ? ' ru-only' : ''}`} data-class={c}>{CLASS_LABEL[c]}</button>)}
+        </div>
+      </div>
+
+      <p class="dim" style="font-size:12px;margin:-6px 0 12px" id="fund-note" hidden>
+        Valuation ratios have a keyless source for US listings only, so Canadian,
+        European and Asian rows carry price and technicals but no P/E, market cap or yield.
+        A dash means we have no number — never that the number is zero.
+      </p>
+
+      <details class="filters">
+        <summary><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M3 17v2h6v-2H3zM3 5v2h10V5H3zm10 16v-2h8v-2h-8v-2h-2v6h2zM7 9v2H3v2h4v2h2V9H7zm14 4v-2H11v2h10zm-6-4h2V7h4V5h-4V3h-2v6z"/></svg>Filters</summary>
+      <div class="filters-body">
+      <div class="dim" style="font-size:12px;margin:2px 0 6px">Exchanges</div>
+      <div class="chip-row" id="exch-chips" style="margin-bottom:12px">
+        {exchanges.map((x) => <label class={`chip exch-chip${x === 'MOEX' ? ' ru-only' : ''}`} data-regions={exchRegions(x)}><input type="checkbox" value={x} checked style="display:none" />{x}</label>)}
+      </div>
+
+      <div class="controls">
+        <label>Max P/E <span class="mono" id="pe-v">any</span><input type="range" id="pe" min="0" max="60" value="60" /></label>
+        <label>Min div yield % <span class="mono" id="dv-v">0</span><input type="range" id="dv" min="0" max="12" step="0.5" value="0" /></label>
+        <label>RSI band <span class="mono" id="rsi-v">0–100</span>
+          <span style="display:flex;gap:6px"><input type="number" id="rsiMin" min="0" max="100" value="0" style="width:70px" /><input type="number" id="rsiMax" min="0" max="100" value="100" style="width:70px" /></span>
+        </label>
+      </div>
+
+      <div class="scr-tools">
+        <select id="preset-sel" title="Load a saved filter preset">
+          <option value="">Presets…</option>
+        </select>
+        <button type="button" class="chip" id="preset-save">Save preset</button>
+        <button type="button" class="chip" id="preset-del" hidden>Delete</button>
+        <button type="button" class="chip" id="csv" style="margin-left:auto">Export CSV ↓</button>
+      </div>
+      </div>
+      </details>
+      <div class="dim scr-count" id="count"></div>
+
+      <div class="tbl-wrap">
+        <table id="tbl">
+          <thead><tr>
+            <th></th>
+            <th data-k="symbol">Symbol</th>
+            <th data-k="class">Class</th>
+            <th data-k="price">Price</th>
+            <th data-k="chg1d">1D %</th>
+            <th data-k="chgYTD">YTD %</th>
+            <th data-k="pe">P/E</th>
+            <th data-k="pb">P/B</th>
+            <th data-k="roe">ROE</th>
+            <th data-k="div">Div %</th>
+            <th data-k="rsi">RSI</th>
+            <th data-k="beta">Beta</th>
+            <th data-k="hi52">52W H</th>
+            <th data-k="fromHi">%↓Hi</th>
+            <th data-k="mcap">Mkt cap</th>
+          </tr></thead>
+          <tbody id="rows"></tbody>
+        </table>
+      </div>
+      <div style="display:flex;justify-content:center;margin:14px 0">
+        <button type="button" class="chip" id="more" hidden>Show more</button>
+      </div>
+    </main>
+  </div>
+
+  <script define:vars={{ universe, CLASS_LABEL, base, CCY_SYM  }}>
+    // define:vars serialises values, not functions — keep the transform local.
+    const tickerSlug = (s) => s.replace(/\./g, '_');
+    const $ = (s) => document.querySelector(s);
+    const ALL_EXCH = [...document.querySelectorAll('#exch-chips input')].map((i) => i.value);
+    const PE_ANY = 60; // the slider's max — this notch means "no P/E filter"
+    const PAGE = 120;  // rows drawn per batch: the full 1300 cost 228ms per keystroke
+    let shown = PAGE;
+    // Exchanges are stored as the ones switched OFF, not the ones switched on.
+    // With the included-set, every preset saved before a new market was added
+    // would silently hide that whole market for good.
+    let state = { cls: 'all', region: 'all', fund: false, q: '', pe: PE_ANY, dv: 0, rsiMin: 0, rsiMax: 100, sort: 'chg1d', dir: -1, ru: window.RU.on(), exchOff: [] };
+    const DEFAULTS = { ...state };
+    // The view lives in the address, so a filtered screener can be bookmarked
+    // or sent: ?region=asia&pe=15&sort=div&dir=desc. Only what differs from
+    // the defaults is written; unknown values fall back to them.
+    const url = new URL(location.href);
+    const qp = url.searchParams;
+    const num = (k, lo, hi) => { const v = Number(qp.get(k)); return qp.has(k) && isFinite(v) ? Math.min(hi, Math.max(lo, v)) : null; };
+    if (qp.get('class')) { state.cls = qp.get('class'); if (state.cls === 'moex') state.ru = true; }
+    if (qp.get('region')) state.region = qp.get('region');
+    if (qp.get('fund') === '1') state.fund = true;
+    if (qp.get('q')) state.q = qp.get('q');
+    if (num('pe', 0, PE_ANY) != null) state.pe = num('pe', 0, PE_ANY);
+    if (num('dv', 0, 20) != null) state.dv = num('dv', 0, 20);
+    if (/^\d+-\d+$/.test(qp.get('rsi') || '')) { const [lo, hi] = qp.get('rsi').split('-').map(Number); state.rsiMin = Math.min(lo, 100); state.rsiMax = Math.min(Math.max(hi, lo), 100); }
+    if (qp.get('sort')) state.sort = qp.get('sort');
+    if (qp.get('dir')) state.dir = qp.get('dir') === 'asc' ? 1 : -1;
+    if (qp.get('off')) state.exchOff = qp.get('off').split(',').filter(Boolean);
+    function writeUrl() {
+      const p = new URLSearchParams();
+      if (state.cls !== DEFAULTS.cls) p.set('class', state.cls);
+      if (state.region !== DEFAULTS.region) p.set('region', state.region);
+      if (state.fund) p.set('fund', '1');
+      if (state.q) p.set('q', state.q);
+      if (state.pe !== DEFAULTS.pe) p.set('pe', String(state.pe));
+      if (state.dv !== DEFAULTS.dv) p.set('dv', String(state.dv));
+      if (state.rsiMin !== 0 || state.rsiMax !== 100) p.set('rsi', `${state.rsiMin}-${state.rsiMax}`);
+      if (state.sort !== DEFAULTS.sort || state.dir !== DEFAULTS.dir) { p.set('sort', state.sort); p.set('dir', state.dir === 1 ? 'asc' : 'desc'); }
+      if (state.exchOff.length) p.set('off', state.exchOff.join(','));
+      const qs = p.toString();
+      try { history.replaceState(null, '', location.pathname + (qs ? '?' + qs : '')); } catch (e) {}
+    }
+
+    const sym = CCY_SYM; // shared table — see src/lib/ccy.ts
+    const price = (v, c) => v == null || !isFinite(v) ? '—'
+      : (sym[c] ?? (c ? c + ' ' : '')) + v.toLocaleString('en-US', { maximumFractionDigits: v < 5 ? 4 : v < 1000 ? 2 : 0 });
+    const pct = (v) => v == null ? '—' : (v > 0 ? '+' : '') + v.toFixed(2) + '%';
+    const cap = (v) => v == null ? '—' : v >= 1e12 ? '$' + (v / 1e12).toFixed(2) + 'T' : v >= 1e9 ? '$' + (v / 1e9).toFixed(1) + 'B' : '$' + (v / 1e6).toFixed(0) + 'M';
+    const dir = (v) => v == null || Math.abs(v) < 0.005 ? 'flat' : v > 0 ? 'up' : 'down';
+
+    function filtered() {
+      return universe.filter((u) => {
+        if (u.class === 'moex' && !state.ru) return false; // RU hidden unless revealed
+        if (state.exchOff.includes(u.exch)) return false;
+        if (state.region !== 'all' && u.region !== state.region) return false;
+        if (state.fund && (u.pe == null || u.mcap == null)) return false;
+        if (state.cls !== 'all') {
+          if (state.cls.startsWith('#')) {
+            if (!(u.themes ?? []).includes(state.cls.slice(1))) return false;
+          } else if (u.class !== state.cls) return false;
+        }
+        if (state.q && !(`${u.symbol} ${u.name}`.toLowerCase().includes(state.q.toLowerCase()))) return false;
+        // The slider's top notch is labelled "any", so it must not filter:
+        // at 60 it was still dropping every row with a P/E above 60 while
+        // claiming nothing was applied.
+        if (state.pe < PE_ANY && u.pe != null && u.pe > state.pe) return false;
+        if ((u.div ?? 0) < state.dv) return false;
+        if (state.rsiMin > 0 || state.rsiMax < 100) {
+          if (u.rsi == null || u.rsi < state.rsiMin || u.rsi > state.rsiMax) return false;
+        }
+        return true;
+      }).sort((a, b) => {
+        // Rows without the figure go last whichever way the column is sorted;
+        // ascending used to open on a page of dashes.
+        const av = a[state.sort], bv = b[state.sort];
+        if (av == null || bv == null) return av == null ? (bv == null ? 0 : 1) : -1;
+        if (typeof av === 'string') return state.dir * av.localeCompare(bv);
+        return state.dir * (av - bv);
+      });
+    }
+
+    // `keepPage` is set only by Show more; every other path is a filter change
+    // and starts again from the first batch.
+    function render(keepPage) {
+      if (!keepPage) shown = PAGE;
+      const rows = filtered();
+      const total = universe.filter((u) => u.class !== 'moex' || state.ru).length;
+      // The book is 2,640 everywhere else; say where the difference went.
+      const hidden = universe.length - total;
+      const n = (v) => v.toLocaleString('en-US');
+      const page = rows.slice(0, shown);
+      $('#count').textContent = (rows.length > page.length
+        ? `${n(page.length)} shown of ${n(rows.length)} matching · ${n(total)} in book`
+        : `${n(rows.length)} of ${n(total)}`) + (hidden ? ` · ${hidden} Russian hidden` : '');
+      document.querySelectorAll('#tbl thead th[data-k]').forEach((th) => {
+        if (th.dataset.k === state.sort) th.setAttribute('aria-sort', state.dir === 1 ? 'ascending' : 'descending');
+        else th.removeAttribute('aria-sort');
+      });
+      writeUrl();
+      const more = $('#more');
+      more.hidden = rows.length <= page.length;
+      more.textContent = `Show more (${rows.length - page.length} left)`;
+      $('#rows').innerHTML = !rows.length
+        ? '<tr><td colspan="15" class="dim" style="text-align:center;padding:22px 8px">Nothing matches these filters. Loosen one of them to see rows again.</td></tr>'
+        : page.map((u) => `
+        <tr>
+          <td>${window.WL.star(u.symbol)}</td>
+          <td><a href="${base}/ticker/${tickerSlug(u.symbol)}/"><span class="sym">${u.symbol}</span></a><div class="nm">${u.name}</div></td>
+          <td><span class="pill">${CLASS_LABEL[u.class]}</span></td>
+          <td class="num">${price(u.price, u.ccy)}</td>
+          <td class="num ${dir(u.chg1d)}">${pct(u.chg1d)}</td>
+          <td class="num ${dir(u.chgYTD)}">${pct(u.chgYTD)}</td>
+          <td class="num">${u.pe ?? '—'}</td>
+          <td class="num">${u.pb ?? '—'}</td>
+          <td class="num">${u.roe != null ? u.roe + '%' : '—'}</td>
+          <td class="num">${u.div ? u.div.toFixed(1) : '—'}</td>
+          <td class="num">${u.rsi ?? '—'}</td>
+          <td class="num">${u.beta ?? '—'}</td>
+          <td class="num">${u.hi52 != null ? price(u.hi52, u.ccy) : '—'}</td>
+          <td class="num ${dir(u.fromHi)}">${u.fromHi != null ? u.fromHi.toFixed(1) + '%' : '—'}</td>
+          <td class="num">${cap(u.mcap)}</td>
+        </tr>`).join('');
+    }
+
+    function applyRu() {
+      document.querySelectorAll('.ru-only').forEach((el) => { el.style.display = state.ru ? '' : 'none'; });
+      const box = document.getElementById('ru-switch');
+      if (box) box.checked = state.ru;
+      if (!state.ru && state.cls === 'moex') { state.cls = 'all'; syncChips(); }
+      render();
+    }
+    function syncChips() {
+      document.querySelectorAll('#class-chips .chip').forEach((c) => c.classList.toggle('on', c.dataset.class === state.cls));
+    }
+
+    document.querySelectorAll('#class-chips .chip').forEach((c) => c.addEventListener('click', () => {
+      state.cls = c.dataset.class; syncChips(); render();
+    }));
+    function syncRegionChips() {
+      document.querySelectorAll('#region-chips .chip').forEach((c) => c.classList.toggle('on', c.dataset.region === state.region));
+      // The note only earns its space once a region without fundamentals is in view.
+      // Only where it explains an empty column: a non-US region was picked.
+      $('#fund-note').hidden = !(state.region === 'eu' || state.region === 'asia' || state.region === 'ca');
+      // Exchanges outside the region would filter nothing: ASX under US.
+      document.querySelectorAll('#exch-chips .exch-chip').forEach((l) => {
+        l.classList.toggle('out', state.region !== 'all' && !l.dataset.regions.split(' ').includes(state.region));
+      });
+    }
+    document.querySelectorAll('#region-chips .chip').forEach((c) => c.addEventListener('click', () => {
+      state.region = c.dataset.region; syncRegionChips(); render();
+    }));
+    $('#fund').addEventListener('change', (e) => {
+      state.fund = e.target.checked;
+      $('#fund-chip').classList.toggle('on', state.fund);
+      render();
+    });
+    $('#more').addEventListener('click', () => { shown += PAGE; render(true); });
+    function syncExchChips() {
+      document.querySelectorAll('#exch-chips .exch-chip').forEach((l) => {
+        const v = l.querySelector('input').value;
+        l.classList.toggle('on', !state.exchOff.includes(v));
+      });
+    }
+    document.querySelectorAll('#exch-chips .exch-chip').forEach((l) => l.addEventListener('click', (e) => {
+      e.preventDefault();
+      const v = l.querySelector('input').value;
+      state.exchOff = state.exchOff.includes(v) ? state.exchOff.filter((x) => x !== v) : [...state.exchOff, v];
+      syncExchChips(); render();
+    }));
+    syncExchChips();
+    // The RU switch moved into the burger drawer; react to its shared event.
+    document.addEventListener('ru-change', (e) => { state.ru = !!e.detail; applyRu(); render(); });
+    $('#q').addEventListener('input', (e) => { state.q = e.target.value; render(); });
+    $('#pe').addEventListener('input', (e) => { state.pe = +e.target.value; $('#pe-v').textContent = state.pe >= PE_ANY ? 'any' : state.pe; render(); });
+    $('#dv').addEventListener('input', (e) => { state.dv = +e.target.value; $('#dv-v').textContent = state.dv; render(); });
+    $('#rsiMin').addEventListener('input', (e) => { state.rsiMin = +e.target.value; $('#rsi-v').textContent = `${state.rsiMin}–${state.rsiMax}`; render(); });
+    $('#rsiMax').addEventListener('input', (e) => { state.rsiMax = +e.target.value; $('#rsi-v').textContent = `${state.rsiMin}–${state.rsiMax}`; render(); });
+    document.querySelectorAll('#tbl thead th[data-k]').forEach((th) => {
+      const go = () => {
+        const k = th.dataset.k;
+        state.dir = state.sort === k ? -state.dir : (k === 'symbol' || k === 'class' ? 1 : -1);
+        state.sort = k; render();
+      };
+      th.tabIndex = 0;
+      th.addEventListener('click', go);
+      th.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); go(); } });
+    });
+
+    // --- CSV export of the current filtered/sorted view ---
+    function toCsv() {
+      const rows = filtered();
+      const head = ['Symbol', 'Name', 'Class', 'Currency', 'Price', '1D%', 'YTD%', 'PE', 'PB', 'ROE', 'Div%', 'RSI', 'Beta', '52W_High', '%FromHigh', 'MktCap'];
+      const esc = (v) => { v = v == null ? '' : String(v); return /[",\n]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v; };
+      const lines = [head.join(',')];
+      for (const u of rows) lines.push([u.symbol, u.name, CLASS_LABEL[u.class], u.ccy, u.price, u.chg1d, u.chgYTD, u.pe ?? '', u.pb ?? '', u.roe ?? '', u.div ?? '', u.rsi, u.beta ?? '', u.hi52 ?? '', u.fromHi ?? '', u.mcap ?? ''].map(esc).join(','));
+      const blob = new Blob([lines.join('\n')], { type: 'text/csv' });
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = `alfacat-screener-${new Date().toISOString().slice(0, 10)}.csv`;
+      a.click(); URL.revokeObjectURL(a.href);
+    }
+    $('#csv').addEventListener('click', toCsv);
+
+    // --- Filter presets (localStorage) ---
+    const PKEY = 'ac-screener-presets';
+    const getPresets = () => { try { return JSON.parse(localStorage.getItem(PKEY)) || {}; } catch (e) { return {}; } };
+    const savePresets = (m) => { try { localStorage.setItem(PKEY, JSON.stringify(m)); } catch (e) {} };
+    function refreshPresetSel(sel) {
+      const names = Object.keys(getPresets());
+      $('#preset-sel').innerHTML = '<option value="">Presets…</option>' + names.map((n) => `<option${n === sel ? ' selected' : ''}>${n}</option>`).join('');
+      $('#preset-del').hidden = !sel;
+    }
+    function syncControls() {
+      $('#q').value = state.q;
+      $('#pe').value = state.pe; $('#pe-v').textContent = state.pe >= PE_ANY ? 'any' : state.pe;
+      $('#dv').value = state.dv; $('#dv-v').textContent = state.dv;
+      $('#rsiMin').value = state.rsiMin; $('#rsiMax').value = state.rsiMax; $('#rsi-v').textContent = `${state.rsiMin}–${state.rsiMax}`;
+      const ruBox = document.getElementById('ru-switch');
+      if (ruBox) ruBox.checked = state.ru;
+      document.querySelectorAll('.ru-only').forEach((el) => { el.style.display = state.ru ? '' : 'none'; });
+      $('#fund').checked = state.fund;
+      $('#fund-chip').classList.toggle('on', state.fund);
+      syncChips(); syncRegionChips();
+    }
+    $('#preset-save').addEventListener('click', () => {
+      const name = prompt('Preset name:');
+      if (!name) return;
+      const m = getPresets();
+      m[name] = { cls: state.cls, region: state.region, fund: state.fund, q: state.q, pe: state.pe, dv: state.dv, rsiMin: state.rsiMin, rsiMax: state.rsiMax, ru: state.ru, sort: state.sort, dir: state.dir, exchOff: [...state.exchOff] };
+      savePresets(m); refreshPresetSel(name);
+    });
+    $('#preset-sel').addEventListener('change', (e) => {
+      const name = e.target.value;
+      if (!name) { $('#preset-del').hidden = true; return; }
+      const p = getPresets()[name]; if (!p) return;
+      Object.assign(state, p);
+      // Presets saved before the book went international listed the exchanges to
+      // KEEP. Read them as "everything else is off" would hide every market added
+      // since, so invert them once and forget the old shape.
+      if (Array.isArray(p.exch) && !Array.isArray(p.exchOff)) state.exchOff = ALL_EXCH.filter((x) => !p.exch.includes(x));
+      if (!Array.isArray(state.exchOff)) state.exchOff = [];
+      state.region ??= 'all';
+      state.fund = !!state.fund;
+      delete state.exch;
+      window.RU.set(state.ru);
+      syncControls(); syncExchChips(); render(); $('#preset-del').hidden = false;
+    });
+    $('#preset-del').addEventListener('click', () => {
+      const name = $('#preset-sel').value; if (!name) return;
+      const m = getPresets(); delete m[name]; savePresets(m); refreshPresetSel('');
+    });
+    refreshPresetSel('');
+
+    syncControls(); syncExchChips();
+    applyRu();
+    // A view opened from a link may select a chip beyond the screen's edge:
+    // bring each row's active chip into sight without moving the page.
+    document.querySelectorAll('#region-chips .chip.on, #class-chips .chip.on').forEach((c) => {
+      const row = c.parentElement;
+      if (row && row.scrollWidth > row.clientWidth) row.scrollLeft += c.getBoundingClientRect().left - row.getBoundingClientRect().left - (row.clientWidth - c.offsetWidth) / 2;
+    });
+  </script>
+</BaseLayout>

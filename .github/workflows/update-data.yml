@@ -1,0 +1,201 @@
+name: Update EOD data & deploy
+
+# Refreshes end-of-day prices and republishes AlfaCat.
+# Runs after US market close on weekdays; also on manual dispatch.
+#
+# Earnings dates and valuation ratios are NOT fetched here — see
+# update-earnings.yml. Finnhub's free tier is 60 requests a minute, the
+# universe is ~1,600 US names at two calls each, and the fetcher sleeps between
+# calls to stay under the limit: an hour of a paid runner waiting on a timer,
+# every weekday, for numbers that barely move between Fridays. That one step
+# was 1,470 of the 1,858 Actions minutes used in September.
+on:
+  schedule:
+    - cron: '30 21 * * 1-5'   # 21:30 UTC ≈ after US close (Mon–Fri)
+  workflow_dispatch:
+    inputs:
+      publish_only:
+        description: 'Skip the fetch and publish what main already holds (after a build failure on fresh data)'
+        type: boolean
+        default: false
+
+permissions:
+  contents: write   # commit refreshed JSON back to this repo
+
+# One run at a time, and a newer one waits its turn. Cancelling the older run
+# looked right for a data job — the newer one has fresher data — but this job
+# is ninety minutes long and GitHub's cron fires late by up to two hours, so
+# twice on 11 September the schedule arrived while a manual run was an hour
+# in and threw it away. Now the newer run queues, and both results land.
+concurrency:
+  group: alfacat-data
+  cancel-in-progress: false
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout alfacat (source of truth)
+        uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - run: npm ci
+
+      # Probe the deploy token before spending 45 minutes fetching. Twice today
+      # every fetch step went green and the job then died at the publish, which
+      # is the worst possible ordering: all of the cost, none of the result.
+      #
+      # This warns rather than fails, because a token problem should not stop
+      # the refresh — the data still lands in this repo and can be published by
+      # hand. The hard failure stays at the publish step, where it is accurate.
+      - name: Probe the deploy token (warn early, do not stop)
+        id: token
+        env:
+          GH_TOKEN: ${{ secrets.AZENHA_DEPLOY_TOKEN }}
+        run: |
+          code=$(curl -s -o /dev/null -w '%{http_code}' \
+            -H "Authorization: Bearer $GH_TOKEN" \
+            -H "Accept: application/vnd.github+json" \
+            "https://api.github.com/repos/AzenhaAI/azenha")
+          echo "azenha=$code"
+          if [ "$code" = "200" ]; then
+            echo "ok=1" >> "$GITHUB_OUTPUT"
+            echo "deploy token reaches AzenhaAI/azenha — the publish at the end should succeed"
+          else
+            echo "ok=0" >> "$GITHUB_OUTPUT"
+            echo "::warning::AZENHA_DEPLOY_TOKEN cannot reach AzenhaAI/azenha (HTTP $code). The refresh will run and commit here, but azenha.ai will not be republished. Fix: github.com/settings/personal-access-tokens -> that token -> Repository access -> add AzenhaAI/azenha -> Permissions -> Contents: Read and write."
+          fi
+
+      - name: Fetch end-of-day data
+        if: ${{ !inputs.publish_only }}
+        run: npm run fetch:eod
+
+      - name: Fetch headlines
+        if: ${{ !inputs.publish_only }}
+        run: npm run fetch:news
+
+      - name: Fetch SEC filings
+        if: ${{ !inputs.publish_only }}
+        run: npm run fetch:filings
+      - name: BullDozer economy (sister site, for ticker pages)
+        run: npm run fetch:bulldozer
+
+      - name: Export slim series for Compare page
+        if: ${{ !inputs.publish_only }}
+        run: npm run export:series
+
+      - name: Export app data endpoints (Flutter client)
+        if: ${{ !inputs.publish_only }}
+        run: npm run export:app
+
+      - name: Commit refreshed data
+        run: |
+          git config user.name  "alfacat-bot"
+          git config user.email "actions@users.noreply.github.com"
+          git add src/data public/series public/data
+          git commit -m "chore(data): EOD refresh $(date -u +%F)" || echo "no data changes"
+          # The job takes about 45 minutes at this size, and any commit pushed to
+          # main during that window makes a bare push fail — throwing away the
+          # whole run's fetching. Rebase onto whatever landed and retry.
+          # Data files are generated, so a conflict on one is always resolved in
+          # favour of what we just fetched.
+          # Attempts are spaced out: the usual cause is another push landing
+          # first, but GitHub itself refuses writes for a few minutes now and
+          # then, and instant retries only confirm that; a pause outlives it.
+          for attempt in 1 2 3 4 5; do
+            git push && exit 0
+            echo "push rejected (attempt $attempt) — waiting $((attempt * 60))s, then rebasing onto origin/main"
+            sleep $((attempt * 60))
+            git pull --rebase -X ours origin main || {
+              echo "::error::rebase failed; leaving main untouched"
+              exit 1
+            }
+          done
+          echo "::error::could not push after 5 attempts"
+          exit 1
+
+      # 2,652 pages need more heap than Node grants by default: the first build
+      # at this size died with "heap out of memory" on the 7 GB runner after a
+      # 90-minute fetch had already landed in main. 5 GB leaves the runner room.
+      - name: Build site
+        run: npm run build
+        env:
+          NODE_OPTIONS: --max-old-space-size=5120
+
+      # azenha.ai is the publish target. AZENHA_DEPLOY_TOKEN must be able to
+      # read AND write AzenhaAI/azenha; check first and say plainly what to
+      # fix. The log is public, so nothing about the token is printed.
+      - name: Check the token can reach azenha
+        env:
+          GH_TOKEN: ${{ secrets.AZENHA_DEPLOY_TOKEN }}
+        run: |
+          a=$(curl -s -o /dev/null -w '%{http_code}' \
+                -H "Authorization: Bearer $GH_TOKEN" \
+                -H "Accept: application/vnd.github+json" \
+                "https://api.github.com/repos/AzenhaAI/azenha")
+          [ "$a" = "200" ] && { echo "token reaches AzenhaAI/azenha"; exit 0; }
+          echo "::error::AZENHA_DEPLOY_TOKEN cannot reach AzenhaAI/azenha (HTTP $a):" \
+               "expired, revoked, or without Contents read and write on that repository."
+          echo "::notice::The refreshed data is committed to AzenhaAI/alfacat; only the publish to azenha.ai failed, so the live site holds yesterday's build until the token is fixed or someone deploys by hand."
+          exit 1
+
+      - name: Checkout azenha (deploy target)
+        uses: actions/checkout@v4
+        with:
+          repository: AzenhaAI/azenha
+          token: ${{ secrets.AZENHA_DEPLOY_TOKEN }}
+          path: azenha
+
+      - name: Sync build into azenha/alfacat
+        run: rsync -a --delete dist/ azenha/alfacat/
+
+      - name: Commit & push to azenha (triggers Cloudflare deploy)
+        working-directory: azenha
+        run: |
+          git config user.name  "alfacat-bot"
+          git config user.email "actions@users.noreply.github.com"
+          git add alfacat
+          git commit -m "AlfaCat: EOD data refresh $(date -u +%F)" || { echo "no changes"; exit 0; }
+          # Same race as the source repo, and azenha has other projects pushing
+          # to it. Only alfacat/ is ours, so take our side on those.
+          # Attempts are spaced out: the usual cause is another push landing
+          # first, but GitHub itself refuses writes for a few minutes now and
+          # then, and instant retries only confirm that; a pause outlives it.
+          for attempt in 1 2 3 4 5; do
+            git push && exit 0
+            echo "push rejected (attempt $attempt) — waiting $((attempt * 60))s, then rebasing onto origin/main"
+            sleep $((attempt * 60))
+            git pull --rebase -X ours origin main || {
+              echo "::error::rebase failed; leaving azenha untouched"
+              exit 1
+            }
+          done
+          echo "::error::could not push to azenha after 5 attempts"
+          exit 1
+
+      # The fetcher records instruments that stopped updating rather than merely
+      # lagging a session, but does not abort on them: the 1,316 rows that did
+      # update should still ship, and a symbol can stop legitimately by being
+      # delisted. So the data publishes first and the run is marked red here,
+      # after everything is out — a red run nobody can miss, and a site nobody
+      # had to wait for.
+      #
+      # This exists because the Euro Stoxx 50 was rejected on a technicality for
+      # eight days while every run reported success, 1 failure in 1317 being
+      # 0.08% and well under the rate threshold.
+      - name: Freshness gate
+        run: |
+          python3 - <<'PY'
+          import json, sys
+          m = json.load(open('src/data/meta.json'))
+          stuck = m.get('stuck') or []
+          if not stuck:
+              print(f"nothing stuck; newest close {m.get('latestBar')}")
+              sys.exit(0)
+          print(f"::error::{len(stuck)} instrument(s) stopped updating: {', '.join(stuck[:12])}")
+          sys.exit(1)
+          PY

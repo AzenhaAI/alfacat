@@ -1,0 +1,44 @@
+---
+import BaseLayout from '../layouts/BaseLayout.astro';
+import { GLOSSARY } from '../data/glossary';
+const groups = [...new Set(GLOSSARY.map((t) => t.group))];
+const slug = (s: string) => 'g-' + s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)/g, '');
+// "Start here" strip — just the top essentials (weight 3), kept compact.
+const cloud = GLOSSARY.filter((t) => (t.weight ?? 1) >= 3)
+  .sort((a, b) => a.term.localeCompare(b.term));
+---
+<BaseLayout active="glossary" title="Glossary" description="Plain-language definitions of the market terms AlfaCat uses, from P/E, RSI and beta to drawdown and dividend yield, with how each figure is worked out.">
+  <div class="container">
+    <main>
+      <div class="sec-head"><h1>Reference glossary</h1></div>
+      <p class="dim" style="margin-top:-8px">Plain-English definitions of the terms used across AlfaCat. Market-neutral — what the number means, not what to do about it.</p>
+
+      <section class="card" style="margin:16px 0">
+        <div style="display:flex;align-items:center;gap:8px;margin-bottom:10px">
+          <span style="color:var(--accent)">✦</span>
+          <b style="color:var(--text)">Start here</b>
+          <span class="dim" style="font-size:12px">the essentials — tap one to jump to it</span>
+        </div>
+        <div class="cloud">
+          {cloud.map((t) => (
+            <a class={`cloud-term w${t.weight}`} href={`#${slug(t.term)}`}>{t.abbr ?? t.term}</a>
+          ))}
+        </div>
+      </section>
+
+      {groups.map((g) => (
+        <section style="margin-top:24px">
+          <h3 style="color:var(--accent);font-size:15px;text-transform:uppercase;letter-spacing:1px">{g}</h3>
+          <div class="grid cols-2">
+            {GLOSSARY.filter((t) => t.group === g).map((t) => (
+              <div class="card" id={slug(t.term)}>
+                <h3>{t.term}{t.abbr && <span class="dim" style="font-weight:500"> · {t.abbr}</span>}</h3>
+                <p class="meta">{t.def}</p>
+              </div>
+            ))}
+          </div>
+        </section>
+      ))}
+    </main>
+  </div>
+</BaseLayout>
