@@ -296,7 +296,7 @@ const metaDesc = `${u.name} (${u.symbol}) — ${kind}. End-of-day price, one-yea
       {headlines.length > 0 && (
         <section style="margin-top:28px">
           <div class="sec-head"><h2>Latest headlines</h2></div>
-          <div class="news-list">
+          <div class="news-list" data-nosnippet>
             {headlines.map((h) => (
               <a class="news-item" href={h.l} target="_blank" rel="noopener nofollow">
                 <div class="news-t">{h.t}</div>
