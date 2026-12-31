@@ -63,7 +63,7 @@
       if (x.dataset.wl !== s) return;
       x.classList.toggle('on', on);
       x.textContent = on ? '★' : '☆';
-      x.setAttribute('aria-label', (on ? 'Remove from' : 'Add to') + ' watchlist');
+      x.setAttribute('aria-label', (on ? 'Remove ' + s + ' from' : 'Add ' + s + ' to') + ' watchlist');
     });
   });
 

@@ -76,6 +76,13 @@
     }
     return ohlcCache[sym];
   }
+  // 1D from the last two closes — but only while the last one is recent. A
+  // name the source has gone quiet on keeps its old move, and that is not today's.
+  function lastMove(s) {
+    var n = s.c.length, ref = Date.parse((DESK && DESK.asof) || (IDX && IDX.dates[IDX.dates.length - 1]) || '');
+    if (n < 2 || (ref && ref - s.t[n - 1] > 5 * 864e5)) return null;
+    return (s.c[n - 1] / s.c[n - 2] - 1) * 100;
+  }
   function spark(vals, w, h, colour) {
     var v = vals.filter(function (x) { return x != null; });
     if (v.length < 2) return '<svg width="' + w + '" height="' + h + '"></svg>';
@@ -175,7 +182,13 @@
   root.addEventListener('keydown', function (e) {
     if (e.key !== 'Delete' && e.key !== 'Backspace') return;
     var t = e.target.closest && e.target.closest('.dk-tile'), x = t && t.querySelector('[data-x]');
-    if (x) { e.preventDefault(); removeCustom(x.getAttribute('data-x')); }
+    if (x) {
+      e.preventDefault();
+      var next = t.previousElementSibling, k = next && next.getAttribute('data-k');
+      removeCustom(x.getAttribute('data-x'));
+      var to = Array.prototype.find.call(root.querySelectorAll('.dk-tile'), function (b) { return b.getAttribute('data-k') === k; });
+      (to || $('#dk-add')).focus();
+    }
   });
 
   function addCustom(sym, persist) {
@@ -191,7 +204,7 @@
       if (s.c.length < 2) return false;
       var m = {};
       s.t.forEach(function (t, i) { m[new Date(t).toISOString().slice(0, 10)] = s.c[i]; });
-      customLines[sym] = { key: sym, name: nameOf(sym), values: IDX.dates.map(function (d) { return m[d] == null ? null : m[d]; }), chg: s.c.length > 1 ? (s.c[s.c.length - 1] / s.c[s.c.length - 2] - 1) * 100 : null, custom: true };
+      customLines[sym] = { key: sym, name: nameOf(sym), values: IDX.dates.map(function (d) { return m[d] == null ? null : m[d]; }), chg: lastMove(s), custom: true };
       if (customSyms.indexOf(sym) < 0) customSyms.push(sym);
       if (persist) { store.set('ac-chart-symbols', customSyms); on.add(sym); store.set('ac-desk-lines', Array.from(on)); }
       renderStrip(); drawChart();
@@ -246,7 +259,7 @@
     if (!IDX) return;
     var box = $('#dk-chart'), W = box.clientWidth, H = box.clientHeight;
     if (W < 80 || H < 80) return;
-    var padL = 10, padR = isLong() ? 66 : 52, padT = 12, padB = 24;
+    var padL = 10, padR = isLong() ? 66 : 52, padT = 26, padB = 24;
     var active = allLines().filter(function (L) { return on.has(L.key); }).map(function (L) { return { L: L, v: windowed(L) }; }).filter(function (x) { return x.v; });
     var dates = winDates(), n = dates.length, lo = Infinity, hi = -Infinity;
     active.forEach(function (a) { a.v.forEach(function (v) { if (v == null) return; if (v < lo) lo = v; if (v > hi) hi = v; }); });
@@ -443,9 +456,24 @@
     renderHeatPeriods(); drawHeat();
   });
   (function heatHover() {
-    var mount = $('#dk-heat'), cur = null, timer = null;
-    mount.addEventListener('mousemove', function (e) {
+    var mount = $('#dk-heat'), cur = null, timer = null, touch = false, armed = null;
+    // A finger has no hover: the first tap shows the card, the second opens
+    // the page. Most tiles are too small to carry a name.
+    mount.addEventListener('pointerdown', function (e) { touch = e.pointerType === 'touch'; }, true);
+    mount.addEventListener('click', function (e) {
       var a = e.target.closest('.heat-tile');
+      if (!a || !touch || armed === a) return;
+      e.preventDefault(); armed = a; show(a);
+    });
+    document.addEventListener('pointerdown', function (e) { if (armed && !mount.contains(e.target)) { armed = null; cur = null; hideTip(); } });
+    addEventListener('scroll', function () { if (armed) { armed = null; cur = null; hideTip(); } }, { passive: true });
+    mount.addEventListener('focusin', function (e) { var a = e.target.closest('.heat-tile'); if (a && !touch && a.matches(':focus-visible')) show(a); });
+    mount.addEventListener('focusout', function () { if (!armed) { cur = null; hideTip(); } });
+    mount.addEventListener('mousemove', function (e) {
+      if (touch) return;
+      show(e.target.closest('.heat-tile'));
+    });
+    function show(a) {
       if (!a) { cur = null; hideTip(); return; }
       var sym = a.getAttribute('data-sym');
       if (sym !== cur) {
@@ -455,7 +483,7 @@
           '<div class="tp-s">' + esc(r[2]) + ' · mkt value ' + cap(r[3]) + ' · close ' + price(r[5], 'USD') + '</div>' +
           '<div class="tp-c" id="dk-tip-chart"></div>' +
           '<div class="tp-g">' + HP.map(function (p, i) { return '<span' + (i === hp ? ' class="on"' : '') + '><em>' + p.k + '</em><b class="' + cls(r[p.i]) + '">' + pct(r[p.i], i === 0 ? 2 : 1) + '</b></span>'; }).join('') + '</div>' +
-          '<div class="tp-f">End-of-day close · ' + esc(day(DESK.asof)) + ' · click for the full page</div>';
+          '<div class="tp-f">End-of-day close · ' + esc(day(DESK.asof)) + ' · ' + (touch ? 'tap again' : 'click') + ' for the full page</div>';
         tip.hidden = false;
         clearTimeout(timer);
         timer = setTimeout(function () {
@@ -470,8 +498,8 @@
         }, 140);
         placeTipBy(a.getBoundingClientRect());
       }
-    });
-    mount.addEventListener('mouseleave', function () { cur = null; clearTimeout(timer); hideTip(); });
+    }
+    mount.addEventListener('mouseleave', function () { if (touch) return; cur = null; clearTimeout(timer); hideTip(); });
   })();
 
   // ---- watchlist ---------------------------------------------------------------
@@ -490,7 +518,7 @@
     // the first star does not empty the panel.
     var rest = mine.length < 6 ? big.filter(function (x) { return mine.indexOf(x) < 0; }).slice(0, Math.max(0, room - mine.length)) : [];
     var syms = mine.concat(rest);
-    $('#dk-wl-title').textContent = own ? 'My watchlist' : 'Largest companies';
+    $('#dk-wl-title').textContent = own ? 'My watchlist' : 'Watchlist';
     $('#dk-wl-count').textContent = own ? String(mine.length) : '';
     var rowOf = function (s) {
       return '<div class="wl-r" data-sym="' + esc(s) + '">' + star(s) +
@@ -498,7 +526,7 @@
         '<span class="wl-k"></span><span class="wl-p">…</span><span class="wl-c"></span></div>';
     };
     keepFocus(body, function () {
-      body.innerHTML = (own ? '' : '<p class="wl-hint">☆ a company to keep it here · saved in this browser</p>') +
+      body.innerHTML = (own ? '' : '<p class="wl-hint" title="Saved in this browser only">Press ☆ to keep a company here</p><div class="wl-d">Largest companies</div>') +
         mine.map(rowOf).join('') + (own && rest.length ? '<div class="wl-d">Largest companies</div>' : '') + rest.map(rowOf).join('');
     });
     var rowFor = function (s) { var rows = body.querySelectorAll('.wl-r'); for (var i = 0; i < rows.length; i++) if (rows[i].getAttribute('data-sym') === s) return rows[i]; return null; };
@@ -507,12 +535,14 @@
         var row = rowFor(s);
         if (!row) return;
         if (d.c.length < 2) { row.querySelector('.wl-p').textContent = '—'; return; }
-        var last = d.c[d.c.length - 1], chg = (last / d.c[d.c.length - 2] - 1) * 100, tail = d.c.slice(-40);
+        var last = d.c[d.c.length - 1], chg = lastMove(d), tail = d.c.slice(-40);
         // The little line is the last forty closes; the figure beside it is
         // one day. It stays neutral so the two are not read as one.
         row.querySelector('.wl-k').innerHTML = spark(tail, 64, 22, 'var(--text-dim)');
         row.querySelector('.wl-p').textContent = price(last, d.ccy);
-        var c = row.querySelector('.wl-c'); c.className = 'wl-c ' + cls(chg); c.textContent = arrow(chg) + ' ' + Math.abs(chg).toFixed(2) + '%';
+        var c = row.querySelector('.wl-c'); c.className = 'wl-c ' + cls(chg);
+        c.textContent = chg == null ? '—' : arrow(chg) + ' ' + Math.abs(chg).toFixed(2) + '%';
+        c.title = chg == null ? 'No recent close: the last one is from ' + day(d.t[d.t.length - 1]) : '';
       }).catch(function (e) {
         // One more try for a dropped request; a missing file stays a dash.
         if (!again && !(e && e.message === '404')) { setTimeout(function () { fill(s, true); }, 1500); return; }
@@ -565,6 +595,7 @@
   // date that has passed since the last build is left out.
   function renderEarn() {
     if (!DESK) return;
+    $('#dk-earn-note').textContent = DESK.earnAsof ? 'dates as of ' + day(DESK.earnAsof) : '';
     var today = new Date().toISOString().slice(0, 10), mine = watched(), all = DESK.earn || {};
     var row = function (e) { return '<a class="mv-r" href="' + base + '/ticker/' + esc(e[3]) + '/"><i>' + esc(day(e[2], { weekday: 'short', day: 'numeric', month: 'short' })) + '</i><b>' + esc(e[0]) + '</b><span>' + esc(e[1]) + '</span></a>'; };
     var own = mine.filter(function (s) { return all[s] && all[s] >= today; }).map(function (s) { return [s, nameOf(s), all[s], s.replace(/\./g, '_')]; }).sort(function (a, b) { return a[2] < b[2] ? -1 : 1; });
@@ -574,7 +605,7 @@
   function renderThemes() {
     var ai = IDX.lines.find(function (L) { return L.theme; }), list = (ai ? [ai] : []).concat(IDX.themes || []);
     var d = PERIODS[isLong() ? 3 : period].d, pk = PERIODS[isLong() ? 3 : period].k;
-    $('#dk-th-note').textContent = isLong() ? '1Y · the baskets have no ten-year history' : 'same window as the chart · ' + pk;
+    $('#dk-th-note').textContent = isLong() ? '1Y · no ten-year history' : 'as the chart · ' + pk;
     $('#dk-themes').innerHTML = '<div class="mv-r th hd"><b></b><span></span><em>1D</em><em>' + pk + '</em></div>' + list.map(function (t) {
       var vals = t.values.slice(d > 0 ? Math.max(0, t.values.length - d) : 0), first = vals.find(function (v) { return v != null; }), last = lastOf(vals), chg = first && last ? (last / first - 1) * 100 : null;
       return '<a class="mv-r th" href="' + base + '/themes/' + esc(t.theme) + '/"><b>' + esc(SHORT[t.key] || t.label || t.name) + '</b><span>' + spark(vals, 52, 20, 'var(--text-dim)') + '</span><em class="' + cls(t.chg) + '">' + arrow(t.chg) + ' ' + Math.abs(t.chg).toFixed(2) + '%</em><em class="' + cls(chg) + '">' + (chg == null ? '—' : arrow(chg) + ' ' + Math.abs(chg).toFixed(1) + '%') + '</em></a>';

@@ -59,10 +59,10 @@ html[data-theme='light'] .dk, html[data-theme='light'] .dk-tip { --up: #0b7a53; 
   .dk { --dk-h: calc(100vh - 175px); }
   .dk-grid { grid-template-columns: minmax(0, 1fr) 350px 300px; grid-template-rows: calc(var(--dk-h) * .43) calc(var(--dk-h) * .57 - 12px); grid-template-areas: 'chart wl extra' 'heat news extra'; }
   /* Fixed rows: the panels hold their place while the data is on its way. */
-  .dk-extra { grid-template-columns: 1fr; grid-template-rows: 356px 256px minmax(0, 1fr); }
+  .dk-extra { grid-template-columns: 1fr; grid-template-rows: 366px 256px minmax(0, 1fr); }
 }
 @media (min-width: 1500px) and (min-height: 860px) and (max-height: 999px) {
-  .dk-extra { grid-template-rows: 300px 256px minmax(0, 1fr); }
+  .dk-extra { grid-template-rows: 250px 256px minmax(0, 1fr); }
   .dk-extra .mv-g .mv-r:nth-child(n + 5) { display: none; }
 }
 @media (min-width: 1900px) and (min-height: 860px) {
@@ -82,7 +82,7 @@ html[data-theme='light'] .dk, html[data-theme='light'] .dk-tip { --up: #0b7a53; 
 
 /* Segmented switches */
 .sg { display: inline-flex; flex: none; border: 1px solid var(--border); border-radius: 7px; overflow: hidden; }
-.sg button { border: 0; border-right: 1px solid var(--border); background: transparent; color: var(--text-dim); font-family: var(--mono); font-size: 11.5px; padding: 3px 9px; cursor: pointer; }
+.sg button { border: 0; border-right: 1px solid var(--border); background: transparent; color: var(--text-dim); font-family: var(--mono); font-size: 11.5px; min-height: 24px; padding: 3px 9px; cursor: pointer; }
 .sg button:last-child { border-right: 0; }
 .sg button:hover { color: var(--text); }
 .sg button.on { background: var(--accent); color: #04211d; font-weight: 700; }
@@ -186,7 +186,7 @@ html[data-theme='light'] .dk, html[data-theme='light'] .dk-tip { --up: #0b7a53; 
   .dk-tile .t-n { grid-column: 1 / -1; }
   .dk-tile .t-w { grid-row: 3; grid-column: 1; text-align: left; }
   .dk-tile .t-d { display: none; }
-  .dk-chart .pn-h .sub, .dk-heat .pn-h .sub { display: none; }
+  .dk-chart .pn-h .sub:not(.miss), .dk-heat .pn-h .sub { display: none; }
 }
 
 /* ---- after the five-tester round ---- */
@@ -195,7 +195,7 @@ html[data-theme='light'] .dk, html[data-theme='light'] .dk-tip { --up: #0b7a53; 
 .dk-add-msg.bad { color: var(--down); }
 .pn-h .sub.miss { color: var(--text-dim); font-style: italic; }
 .pn-h .sub.miss:empty, .sg:empty, .dk-below > :empty { display: none; }
-.pn-h button.more { border: 0; background: none; font: inherit; font-size: inherit; color: var(--accent); cursor: pointer; padding: 0; }
+.pn-h button.more { border: 0; background: none; font: inherit; font-size: 11.5px; color: var(--dk-teal, var(--accent)); cursor: pointer; padding: 4px 0; }
 .pn-h button.more:hover { text-decoration: underline; }
 /* One ring for every control here, drawn inside so nothing clips it. */
 .dk :focus-visible { outline: 2px solid var(--dk-teal, var(--accent)); outline-offset: -2px; }
@@ -209,7 +209,8 @@ html[data-theme='light'] .dk, html[data-theme='light'] .dk-tip { --up: #0b7a53; 
 .wl-hint { margin: 0; padding: 7px 12px; font-size: 11.5px; line-height: 1.35; color: var(--text-dim); border-bottom: 1px solid var(--border); }
 /* A list that runs past its panel fades out instead of ending mid-row. */
 #dk-wl, #dk-earn, #dk-news { -webkit-mask-image: linear-gradient(#000 calc(100% - 22px), transparent); mask-image: linear-gradient(#000 calc(100% - 22px), transparent); padding-bottom: 14px; }
-@media (max-width: 1299px) { .dk-scale i.hs, .dk-scale i.hs + span { display: none; } .dk-add { width: 150px; } }
+@media (max-width: 1199px) { .dk-scale i.hs, .dk-scale i.hs + span { display: none; } }
+.dk-add { width: 130px; }
 /* Name on its own row; both figures below, each with its period beside it. */
 .dk-tile .t-n { grid-column: 1 / -1; }
 .dk-tile .t-w { grid-row: 3; grid-column: 2; }
@@ -219,3 +220,14 @@ html[data-theme='light'] .dk, html[data-theme='light'] .dk-tip { --up: #0b7a53; 
 /* Under the map the earnings list is as tall as its neighbours and scrolls
    inside; it no longer stretches the row and leaves them half empty. */
 .dk-extra > .pn:last-child > .pn-b { contain: size; }
+/* Two figures share the tile's last line only where both fit; on a narrower
+   tile the day's move stays in its tooltip. Measured on the tile, not the
+   window: every added line makes the others narrower. */
+.dk-tile { container-type: inline-size; }
+.dk-extra .mv-g:last-child { padding-bottom: 6px; }
+#dk-heat .heat-tile span { opacity: 1; }
+@container (max-width: 122px) {
+  .dk-tile .t-d { display: none; }
+  .dk-tile .t-w { grid-column: 1 / -1; text-align: left; }
+}
+@media (pointer: coarse) { .sg button { min-height: 34px; } .pn-h .more { padding: 8px 0; } .dk-add { height: 34px; } }

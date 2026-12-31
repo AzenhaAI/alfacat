@@ -71,7 +71,7 @@ export function GET() {
   // Every date on file, so the page can put the reader's own companies first.
   const earn = Object.fromEntries(earnings.map((e) => [e[0], e[2]]));
 
-  return new Response(JSON.stringify({ asof: (meta as any).latestBar ?? '', heat, movers, earnings: earnings.slice(0, 24), earn }), {
+  return new Response(JSON.stringify({ asof: (meta as any).latestBar ?? '', heat, movers, earnings: earnings.slice(0, 24), earn, earnAsof: String((earningsData as any)._fetchedAt ?? '').slice(0, 10) }), {
     headers: { 'content-type': 'application/json; charset=utf-8' },
   });
 }

@@ -96,10 +96,11 @@ const ogImage = ogImageProp ?? 'https://azenha.ai/alfacat/og.png?v=2';
       } catch (e) {}
     </script>
     <script is:inline>
-      // The wide layouts are for a browser on a computer. The apps and their
-      // desktop shells open the site with ?app / ?embed / ?shell and keep the
-      // pages they were built around, whatever the window's width; the flag
-      // is remembered for the visit, since later links inside a shell drop it.
+      // The wide layouts are for a browser on a computer. Anything that
+      // opens the site with ?app / ?embed / ?shell keeps the pages it was built
+      // around, whatever the window's width; the flag is remembered for the
+      // visit, since later links drop it. The Mac and Windows apps open the
+      // plain address and get the overview, as a browser does.
       (function () {
         var embed = false;
         try {
@@ -229,7 +230,7 @@ const ogImage = ogImageProp ?? 'https://azenha.ai/alfacat/og.png?v=2';
         <button type="button" class="icon-btn" id="drawer-close" aria-label="Close menu"><Fragment set:html={icon(IC.close)} /></button>
       </div>
       <nav class="drawer-nav">
-        {drawerMain.map((n) => <a href={n.href} class={active === n.id ? 'active' : ''}><Fragment set:html={icon(n.d)} /><span>{n.label}</span></a>)}
+        {drawerMain.map((n) => <a href={n.href} class={active === n.id ? 'active' : ''}><Fragment set:html={icon(n.d)} />{n.id === 'news' ? <span><span class="lbl-m">News</span><span class="lbl-d">Overview</span></span> : <span>{n.label}</span>}</a>)}
         <div class="drawer-sep"></div>
         <a href={`${base}/themes/ai/`}><Fragment set:html={icon(IC.heat)} /><span>AI build-out &amp; themes</span></a>
         <a href={`${base}/compare/`} class={active === 'compare' ? 'active' : ''}><Fragment set:html={icon(IC.compare)} /><span>Compare</span></a>
@@ -417,7 +418,7 @@ const ogImage = ogImageProp ?? 'https://azenha.ai/alfacat/og.png?v=2';
         if (!dlg || !input || !list || !btn) return;
         const base = btn.closest('body') && document.querySelector('.brand')?.getAttribute('href')?.replace(/\/$/, '') || '';
         const CLASS = { 'us-stock': 'US', 'ca-stock': 'Canada', 'eu-stock': 'Europe', 'asia-stock': 'Asia', etf: 'ETF', moex: 'MOEX', crypto: 'Crypto', fx: 'FX', commodity: 'Commodity', index: 'Index' };
-        let rows = null, sel = 0, shown = [];
+        let rows = null, sel = 0, shown = [], opener = null;
         const recent = () => { try { return JSON.parse(localStorage.getItem('ac-recent')) || []; } catch (e) { return []; } };
         async function load() {
           if (rows) return rows;
@@ -460,12 +461,24 @@ const ogImage = ogImageProp ?? 'https://azenha.ai/alfacat/og.png?v=2';
           list.querySelector('li.sel')?.scrollIntoView({ block: 'nearest' });
         }
         async function open() {
+          opener = document.activeElement;
           dlg.hidden = false; document.body.classList.add('search-open');
           input.value = ''; list.innerHTML = '<li class="search-none">Loading the book…</li>';
           input.focus();
           await load(); paint();
         }
-        function close() { dlg.hidden = true; document.body.classList.remove('search-open'); }
+        function close() {
+          if (dlg.hidden) return;
+          dlg.hidden = true; document.body.classList.remove('search-open');
+          if (opener && opener !== document.body && opener.isConnected) opener.focus({ preventScroll: true });
+          opener = null;
+        }
+        // Tab goes round inside the dialog while it is open.
+        dlg.addEventListener('keydown', (e) => {
+          if (e.key !== 'Tab') return;
+          const f = [...dlg.querySelectorAll('input, button, a[href]')].filter((x) => x.offsetParent), i = f.indexOf(document.activeElement);
+          if (e.shiftKey ? i <= 0 : i === f.length - 1) { e.preventDefault(); f[e.shiftKey ? f.length - 1 : 0]?.focus(); }
+        });
         btn.addEventListener('click', open);
         document.getElementById('drawer-search')?.addEventListener('click', () => { document.body.classList.remove('drawer-open'); document.getElementById('drawer')?.setAttribute('aria-hidden', 'true'); const o = document.getElementById('drawer-overlay'); if (o) o.hidden = true; document.getElementById('burger')?.classList.remove('is-open'); open(); });
         document.getElementById('search-close')?.addEventListener('click', close);

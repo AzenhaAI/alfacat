@@ -57,7 +57,7 @@ const clip = (s: string) => (s.length > 70 ? s.slice(0, 68) + '…' : s);
           <span class="sub" id="dk-mv-note"></span><span class="sub miss" id="dk-mv-miss"></span>
           <span class="sp"></span>
           <span class="dk-add-msg" id="dk-add-msg" role="status"></span>
-          <input class="dk-add" id="dk-add" list="dk-add-list" placeholder="+ Add a line to the chart" title="Ticker or company name — adds a line to this chart, not to the watchlist" aria-label="Add an instrument to the chart" autocomplete="off" spellcheck="false" />
+          <input class="dk-add" id="dk-add" list="dk-add-list" placeholder="+ Add a line" title="Ticker or company name — adds a line to this chart, not to the watchlist" aria-label="Add an instrument to the chart" autocomplete="off" spellcheck="false" />
           <datalist id="dk-add-list"></datalist>
           <div class="sg" id="dk-periods" role="group" aria-label="Chart window"></div>
         </div>
@@ -66,7 +66,7 @@ const clip = (s: string) => (s.length > 70 ? s.slice(0, 68) + '…' : s);
 
       <aside class="pn dk-wl" aria-label="Watchlist">
         <div class="pn-h">
-          <h2 id="dk-wl-title">Largest companies</h2>
+          <h2 id="dk-wl-title">Watchlist</h2>
           <span class="count" id="dk-wl-count"></span>
           <span class="sp"></span>
           <button type="button" class="more" id="dk-wl-add" title="Find a company, then star it on its page">+ Add</button>
@@ -82,6 +82,7 @@ const clip = (s: string) => (s.length > 70 ? s.slice(0, 68) + '…' : s);
           <span class="sp"></span>
           <span class="dk-scale" id="dk-heat-scale"></span>
           <div class="sg" id="dk-heat-periods" role="group" aria-label="Period for the colours"></div>
+          <a class="more" href={`${base}/markets/?view=heat`}>Full map →</a>
         </div>
         <div class="pn-b"><div id="dk-heat"><div class="skel" style="position:absolute;inset:0"></div></div></div>
       </section>
@@ -106,7 +107,7 @@ const clip = (s: string) => (s.length > 70 ? s.slice(0, 68) + '…' : s);
           <div class="pn-b" id="dk-themes"></div>
         </section>
         <section class="pn" aria-label="Upcoming earnings">
-          <div class="pn-h"><h2>Upcoming earnings</h2><span class="sp"></span><a class="more" href={`${base}/calendar/`}>Calendar →</a></div>
+          <div class="pn-h"><h2>Earnings</h2><span class="sub" id="dk-earn-note"></span><span class="sp"></span><a class="more" href={`${base}/calendar/`}>Calendar →</a></div>
           <div class="pn-b" id="dk-earn"></div>
         </section>
       </div>
