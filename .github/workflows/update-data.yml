@@ -151,17 +151,20 @@ jobs:
           path: azenha
 
       - name: Sync build into azenha/alfacat
-        run: rsync -a --delete dist/ azenha/alfacat/
+        run: |
+          rsync -a --delete dist/ azenha/alfacat/
+          # The home page as it was before the desktop overview, at /alfacat-old/.
+          rsync -a --delete old/ azenha/alfacat-old/
 
       - name: Commit & push to azenha (triggers Cloudflare deploy)
         working-directory: azenha
         run: |
           git config user.name  "alfacat-bot"
           git config user.email "actions@users.noreply.github.com"
-          git add alfacat
+          git add alfacat alfacat-old
           git commit -m "AlfaCat: EOD data refresh $(date -u +%F)" || { echo "no changes"; exit 0; }
           # Same race as the source repo, and azenha has other projects pushing
-          # to it. Only alfacat/ is ours, so take our side on those.
+          # to it. Only alfacat/ and alfacat-old/ are ours, so take our side on those.
           # Attempts are spaced out: the usual cause is another push landing
           # first, but GitHub itself refuses writes for a few minutes now and
           # then, and instant retries only confirm that; a pause outlives it.

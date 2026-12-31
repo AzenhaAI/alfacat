@@ -216,3 +216,6 @@ html[data-theme='light'] .dk, html[data-theme='light'] .dk-tip { --up: #0b7a53; 
 .dk-tile .t-x { position: absolute; top: 5px; right: 6px; }
 .dk-strip.long .t-d { display: none; }
 .dk-strip.long .t-w { grid-column: 1 / -1; text-align: left; }
+/* Under the map the earnings list is as tall as its neighbours and scrolls
+   inside; it no longer stretches the row and leaves them half empty. */
+.dk-extra > .pn:last-child > .pn-b { contain: size; }
