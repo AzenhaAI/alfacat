@@ -428,7 +428,8 @@ for (const row of universe) {
     writeFileSync(join(PRICES, `${row.symbol}.json`), JSON.stringify({ symbol: row.symbol, ccy: row.ccy, source: src, ohlc, session }));
     const c = ohlc.map((r) => r[4]);
     const last = c.at(-1), prev = c.at(-2);
-    row.price = +last.toFixed(row.class === 'fx' ? 4 : 2);
+    // Cents are not enough for a price under a dollar: DOGE at 0.04698 read 0.05.
+    row.price = +last.toFixed(last < 1 ? 6 : last < 10 || row.class === 'fx' ? 4 : 2);
     row.chg1d = +(((last - prev) / prev) * 100).toFixed(2);
     // Index membership churns, so the book now admits recent listings. A move
     // measured over 47 bars is not a year's move; label nothing we cannot back.

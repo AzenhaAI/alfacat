@@ -53,9 +53,12 @@ const picker = universe.map((u) => ({ symbol: u.symbol, name: u.name, class: u.c
     const $ = (s) => document.querySelector(s);
     const W = 1000, H = 320, PAD = 8;
     const cache = {};
-    let period = '1Y';
     // Initial selection from ?symbols= or a sensible default
-    const urlSyms = new URL(location.href).searchParams.get('symbols');
+    const urlQ = new URL(location.href).searchParams, urlSyms = urlQ.get('symbols');
+    // ?period= comes with a link shared from the app, so it opens on the same window.
+    const askedPeriod = (urlQ.get('period') || '').toUpperCase();
+    let period = ['1M', '3M', '6M', 'YTD', '1Y'].includes(askedPeriod) ? askedPeriod : '1Y';
+    document.querySelectorAll('[data-p]').forEach((b) => b.classList.toggle('on', b.dataset.p === period));
     let symbols = (urlSyms ? urlSyms.split(',') : ['SPY', 'QQQ', 'BTC']).filter((s) => names[s]).slice(0, 6);
 
     async function load(sym) {

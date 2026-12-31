@@ -93,7 +93,8 @@ for (const f of readdirSync(ARCHIVE)) {
   }));
   const c = ohlc.map((b) => b[4]);
   const last = c.at(-1), prev = c.at(-2);
-  row.price = +last.toFixed(row.class === 'fx' ? 4 : 2);
+  // Cents are not enough for a price under a dollar: DOGE at 0.04698 read 0.05.
+  row.price = +last.toFixed(last < 1 ? 6 : last < 10 || row.class === 'fx' ? 4 : 2);
   row.chg1d = prev ? +(((last - prev) / prev) * 100).toFixed(2) : null;
   row.bars = ohlc.length;
   // From the previous year's last close — see scripts/ytd.mjs.

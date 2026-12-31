@@ -131,7 +131,7 @@
   // The lines drawn here, and the instruments added to the chart (those
   // are shared with the phone page).
   var on = new Set(store.list('ac-desk-lines', ['VOO', 'QQQ', 'ALFA']));
-  var customSyms = store.list('ac-chart-symbols', []);
+  var customSyms = store.list('ac-chart-symbols', []).map(function (s) { return s.toUpperCase(); }).filter(function (s, i, a) { return a.indexOf(s) === i; });
   var customLines = {};
   var colourOf = function (k) {
     var own = isLight() ? LINE_LIGHT : LINE_DARK, more = isLight() ? CUSTOM_LIGHT : CUSTOM_DARK;
@@ -246,7 +246,7 @@
       NAMES = {};
       rows.forEach(function (r) { NAMES[r[0]] = r[1]; });
       return NAMES;
-    }).catch(function () { NAMES = {}; return NAMES; });
+    }).catch(function () { return {}; }); // NAMES stays null: the next call tries again
   }
 
   // ---- market movement chart -------------------------------------------------
@@ -360,6 +360,8 @@
     // company's name in full.
     var resolve = function (v) {
       var q = v.trim().toUpperCase().replace(/\s+/g, ' ');
+      var own = Object.keys(SHORT).find(function (k) { return SHORT[k].toUpperCase() === q; });
+      if (own) return own;
       if (!NAMES || NAMES[q]) return q;
       var alt = [q.replace(/[ .]/g, '-'), q.replace(/ /g, '')].find(function (x) { return NAMES[x]; });
       if (alt) return alt;
@@ -373,7 +375,7 @@
       loadNames().then(function () { v = resolve(v); return addCustom(v, true); }).catch(function () { return false; }).then(function (ok) {
         busy = false;
         if (ok === 'wait') { say('Still loading — try again in a moment', true); return; }
-        if (!ok) { say('No ticker “' + v.slice(0, 14) + '” in the book', true); input.select(); return; }
+        if (!ok) { say(!NAMES ? 'Could not load the list — try again' : NAMES[v] ? v + ': not enough history to draw' : 'No ticker “' + v.slice(0, 14) + '” in the book', true); input.select(); return; }
         input.value = ''; input.placeholder = HINT;
         say(isLong() && customLines[v] ? v + ' added — no ten-year history, pick a shorter window' : '');
       });
@@ -657,6 +659,10 @@
       renderPeriods(); renderStrip(); drawChart();
       renderHeatPeriods(); drawHeat();
       renderWatch(); renderExtra(); renderThemes();
+      if (customSyms.length) loadNames().then(function () {
+        Object.keys(customLines).forEach(function (s) { customLines[s].name = nameOf(s); });
+        renderStrip();
+      });
       customSyms.slice().forEach(function (s) { addCustom(s, false); });
       root.classList.add('ready');
     }).catch(function () {
