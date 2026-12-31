@@ -765,3 +765,17 @@ html[data-os] .get-stores { justify-content: flex-start; }
 @media (min-width: 861px) { body.has-appbar { padding-bottom: 58px; } }
 @media (prefers-reduced-motion: reduce) { .appbar { transition: none; } }
 html[data-theme="light"] .appbar-get { background: #0f766e; color: #fff; }
+
+/* The home page is news on a phone and an overview on a computer; the top
+   row names it accordingly on every page. */
+.lbl-d { display: none; }
+@media (min-width: 1024px) {
+  html.desk .lbl-m { display: none; }
+  html.desk .lbl-d { display: inline; }
+  /* On a desktop the overview is the home page: first in the row. */
+  html.desk .nav a:has(.lbl-d) { order: -1; }
+  /* One header width on every desktop page, so the logo stays put between
+     the wide overview and the reading pages. */
+  html.desk .site-header .container { max-width: 1680px; }
+}
+@media (min-width: 1900px) { html.desk .site-header .container { max-width: 1840px; } }

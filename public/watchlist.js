@@ -4,7 +4,7 @@
 (function () {
   window.WL = {
     key: 'ac-watchlist',
-    get() { try { return JSON.parse(localStorage.getItem(this.key)) || []; } catch { return []; } },
+    get() { try { const v = JSON.parse(localStorage.getItem(this.key)); return Array.isArray(v) ? v : []; } catch { return []; } },
     has(s) { return this.get().includes(s); },
     toggle(s) {
       const l = this.get(); const i = l.indexOf(s);

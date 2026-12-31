@@ -1,5 +1,6 @@
 ---
 import BaseLayout from '../layouts/BaseLayout.astro';
+import '../styles/desk.css';
 import newsData from '../data/news.json';
 const base = import.meta.env.BASE_URL.replace(/\/$/, '');
 // Index chart, feed and changelog render client-side from the same /data
@@ -24,7 +25,8 @@ const tape = newsTape.slice(0, 24);
 const clip = (s: string) => (s.length > 70 ? s.slice(0, 68) + '…' : s);
 ---
 <BaseLayout active="news" title="AlfaCat — Market News &amp; End-of-Day Data" description="Markets without the noise: end-of-day data, theme baskets, a 2,600+ screener, Ask AI, news and a portfolio on your phone. Free, no account, no ads.">
-  <div class="tape" aria-hidden="true">
+  <h1 class="sr-only">AlfaCat — market overview and news</h1>
+  <div class="tape home-m" aria-hidden="true">
     <div class="tape-track">
       {[0, 1].map(() => (
         <div class="tape-copy">
@@ -38,7 +40,87 @@ const clip = (s: string) => (s.length > 70 ? s.slice(0, 68) + '…' : s);
       ))}
     </div>
   </div>
-  <div class="container">
+  <div class="dk home-d" id="dk" role="main" data-base={base}>
+    <div class="dk-top">
+      <div class="dk-asof" title="Each session appears here the following morning">
+        <b>End-of-day</b>
+        <span id="dk-asof">…</span>
+        <small>closes, not live quotes</small>
+      </div>
+      <div class="dk-strip" id="dk-strip" role="group" aria-label="Benchmarks — click one to show or hide its line"></div>
+    </div>
+
+    <div class="dk-grid">
+      <section class="pn dk-chart" aria-label="Market movement">
+        <div class="pn-h">
+          <h2>Market movement</h2>
+          <span class="sub" id="dk-mv-note"></span><span class="sub miss" id="dk-mv-miss"></span>
+          <span class="sp"></span>
+          <span class="dk-add-msg" id="dk-add-msg" role="status"></span>
+          <input class="dk-add" id="dk-add" list="dk-add-list" placeholder="+ Add a line to the chart" title="Ticker or company name — adds a line to this chart, not to the watchlist" aria-label="Add an instrument to the chart" autocomplete="off" spellcheck="false" />
+          <datalist id="dk-add-list"></datalist>
+          <div class="sg" id="dk-periods" role="group" aria-label="Chart window"></div>
+        </div>
+        <div class="pn-b"><div id="dk-chart"><div class="skel" style="position:absolute;inset:10px"></div></div></div>
+      </section>
+
+      <aside class="pn dk-wl" aria-label="Watchlist">
+        <div class="pn-h">
+          <h2 id="dk-wl-title">Largest companies</h2>
+          <span class="count" id="dk-wl-count"></span>
+          <span class="sp"></span>
+          <button type="button" class="more" id="dk-wl-add" title="Find a company, then star it on its page">+ Add</button>
+          <a class="more" href={`${base}/screener/`}>Screener →</a>
+        </div>
+        <div class="pn-b" id="dk-wl"></div>
+      </aside>
+
+      <section class="pn dk-heat" aria-label="Market map">
+        <div class="pn-h">
+          <h2>Market map</h2>
+          <span class="sub" id="dk-heat-note">240 largest US-listed companies · size = market value</span>
+          <span class="sp"></span>
+          <span class="dk-scale" id="dk-heat-scale"></span>
+          <div class="sg" id="dk-heat-periods" role="group" aria-label="Period for the colours"></div>
+        </div>
+        <div class="pn-b"><div id="dk-heat"><div class="skel" style="position:absolute;inset:0"></div></div></div>
+      </section>
+
+      <aside class="pn dk-news" aria-label="Headlines" data-nosnippet>
+        <div class="pn-h">
+          <h2>Headlines</h2>
+          <span class="sp"></span>
+          <div class="sg" id="dk-news-filter" role="group" aria-label="Which headlines to show" hidden></div>
+        </div>
+        <div class="pn-b" id="dk-news"></div>
+        <div class="pn-f">Third-party headlines via Yahoo Finance · not AlfaCat’s view</div>
+      </aside>
+
+      <div class="dk-extra">
+        <section class="pn" aria-label="Movers">
+          <div class="pn-h"><h2>Movers</h2><span class="sub">1D · all markets</span><span class="sp"></span><a class="more" href={`${base}/markets/`}>Markets →</a></div>
+          <div class="pn-b" id="dk-movers"></div>
+        </section>
+        <section class="pn" aria-label="Theme baskets">
+          <div class="pn-h"><h2>Theme baskets</h2><span class="sub" id="dk-th-note">same window as the chart</span></div>
+          <div class="pn-b" id="dk-themes"></div>
+        </section>
+        <section class="pn" aria-label="Upcoming earnings">
+          <div class="pn-h"><h2>Upcoming earnings</h2><span class="sp"></span><a class="more" href={`${base}/calendar/`}>Calendar →</a></div>
+          <div class="pn-b" id="dk-earn"></div>
+        </section>
+      </div>
+    </div>
+
+    <div class="dk-below">
+      <div id="dk-weekly"></div>
+      <h2 class="dk-sec">What’s new on AlfaCat</h2>
+      <div class="dk-log" id="dk-log"></div>
+      <p class="notice">Reference data for your own analysis — <b>not a recommendation</b>. End-of-day figures; the market moves on.</p>
+    </div>
+  </div>
+
+  <div class="container home-m">
     <main>
       <div class="sec-head" style="margin-top:8px"><h2>Market movement</h2><span class="dim" id="mv-note">indexed to 100 · end-of-day</span></div>
       <p class="dim intro-line" title="AlfaCat Composite is an equal-weight index of every US stock and ETF in the book, rebuilt whenever the book changes; the line names its constituent count.">Each line starts at 100, so you compare shape, not price.</p>
@@ -77,7 +159,6 @@ const clip = (s: string) => (s.length > 70 ? s.slice(0, 68) + '…' : s);
       </section>
 
       <p class="notice" style="margin-top:24px">Reference data for your own analysis — <b>not a recommendation</b>. End-of-day figures; the market moves on.</p>
-      <h1 class="sr-only">AlfaCat — market news</h1>
     </main>
   </div>
 
@@ -308,7 +389,18 @@ const clip = (s: string) => (s.length > 70 ? s.slice(0, 68) + '…' : s);
       ).join('');
     }
 
-    boot();
+    // The phone page draws itself only while it is the one on screen; a wide
+    // browser window shows the desktop overview instead (desk.js).
+    const deskMq = matchMedia('(min-width: 1024px)');
+    let started = false;
+    const start = () => {
+      if (started || (deskMq.matches && document.documentElement.classList.contains('desk'))) return;
+      started = true;
+      boot();
+    };
+    start();
+    deskMq.addEventListener('change', start);
   </script>
   <script src={`${base}/weekly.js`} defer></script>
+  <script src={`${base}/desk.js`} defer></script>
 </BaseLayout>
