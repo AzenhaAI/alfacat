@@ -1,8 +1,8 @@
 {
-  "generatedAt": "2026-12-31T02:31:20.710Z",
-  "latestBar": "2026-12-30",
-  "ok": 2634,
-  "failed": 12,
+  "generatedAt": "2027-01-01T02:22:25.067Z",
+  "latestBar": "2026-12-31",
+  "ok": 2646,
+  "failed": 0,
   "stuck": [],
   "sourceStale": [
     "AES (2026-12-04)",
@@ -33,12 +33,12 @@
     "PCRX (2026-11-16)",
     "QRVO (2026-10-02)",
     "RAMP (2026-10-30)",
-    "BIP-UN.TO (2026-11-30)"
+    "BIP-UN.TO (2026-11-20)"
   ],
-  "usdRub": 82,
+  "usdRub": 83,
   "fxRef": {
-    "KRW": 1330.55,
-    "SGD": 1.30091
+    "KRW": 1333.61,
+    "SGD": 1.3026
   },
   "sources": [
     "Yahoo Finance",
